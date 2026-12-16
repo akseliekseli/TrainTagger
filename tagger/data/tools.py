@@ -10,11 +10,7 @@ import awkward as ak
 # Third party
 import numpy as np
 import uproot
-import yaml
 from tqdm import tqdm
-
-# Dataset configuration
-from .config import EXTRA_FIELDS, FILTER_PATTERN, INPUT_TAG, JET_NN_FIELDS, N_PARTICLES
 
 gc.set_threshold(0)
 
@@ -148,29 +144,16 @@ def _split_flavor(data):
 
     return data[jet_ptmin_gen], class_labels
 
-def _get_puppicand_fields(tag):
-
-    # Get the directory of the current file (tools.py)
-    current_dir = os.path.dirname(__file__)
-
-    # Construct the path to puppicand_fields.yml relative to tools.py
-    puppicand_fields_path = os.path.join(current_dir, "puppicand_fields.yml")
-
-    # Load the YAML file as a dictionary
-    with open(puppicand_fields_path, "r") as file:
-        puppicand_fields = yaml.safe_load(file)
-    return puppicand_fields[tag]
-
-
 def _pad_fill(array, target):
     '''
     pad an array to target length and then fill it with 0s
     '''
     return ak.fill_none(ak.pad_none(array, target, axis=1, clip=True), 0)
 
-def _make_nn_inputs(data_split, tag, jet_fields, n_parts):
-
-    features = _get_puppicand_fields(tag)
+def _make_nn_inputs(data_split, config):
+    features = config["input_config"]["basic_input_config"]
+    jet_fields = config["data_config"]["jet_fields"]
+    n_parts = config["data_config"]["n_particles"]
     # Concatenate all the inputs
     inputs_list = []
 
@@ -188,7 +171,6 @@ def _make_nn_inputs(data_split, tag, jet_fields, n_parts):
     data_split['nn_inputs'] = inputs
 
     # jet inputs
-    jet_fields = _get_puppicand_fields(jet_fields)
     inputs_jets = ak.concatenate([data_split[jet_field][:, np.newaxis] for jet_field in jet_fields], axis=1)
     data_split['nn_jet_features'] = inputs_jets
 
@@ -213,15 +195,15 @@ def _save_chunk_metadata(metadata_file, chunk, entries, outfile):
 
     return
 
-def _save_dataset_metadata(outdir, class_labels, tag, jet_fields, extras):
+def _save_dataset_metadata(outdir, class_labels, config):
 
     dataset_metadata_file = os.path.join(outdir, 'variables.json')
 
     metadata = {
         "outputs": class_labels,
-        "inputs": _get_puppicand_fields(tag),
-        "jet_fields": _get_puppicand_fields(jet_fields),
-        "extras": _get_puppicand_fields(extras),
+        "inputs": config["input_config"]["basic_input_config"],
+        "jet_fields": config["data_config"]["jet_fields"],
+        "extras": config["data_config"]["extras"],
     }
 
     with open(dataset_metadata_file, "w") as f:
@@ -250,14 +232,14 @@ def _uproot_source(infile, tree):
 
     return sources
 
-def _process_chunk(data_split, tag, jet_fields, extras, n_parts, chunk, outdir):
+def _process_chunk(data_split, config, chunk, outdir):
     """
     Process chunk of data_split to save/parse it for training datasets
     """
 
     # Create the NN inputs
-    _make_nn_inputs(data_split, tag, jet_fields, n_parts)
-    extra_features = _get_puppicand_fields(extras)
+    _make_nn_inputs(data_split, config)
+    extra_features = config["data_config"]["extras"]
 
     # Save them to a root file
     save_fields = ['nn_inputs', 'nn_jet_features', 'class_label', 'target_pt', 'target_pt_phys'] + extra_features
@@ -291,10 +273,14 @@ def extract_array(tree, field, entry_stop):
     return tree[field].array(entry_stop=entry_stop)
 
 
-def extract_nn_inputs(data, input_vars, jet_vars, n_parts=16, n_entries=None):
+def extract_nn_inputs(data, model, n_entries=None):
     """
-    Extract nn inputs based on the input_vars list
+    Extract NN inputs in the feature order used for training.
     """
+
+    input_vars = model.particle_input_vars
+    jet_vars = model.jet_input_vars
+    n_parts = model.config["data_config"]["n_particles"]
 
     # Concatenate all the inputs
     inputs_list = []
@@ -461,6 +447,12 @@ def load_data(outdir, percentage, model, test_ratio=0.1, fields=None, save_seed=
         jet_vars = variables['jet_fields']
         extra_vars = variables['extras']
 
+    for requested, stored in ((model.input_config["basic_input_config"], input_vars),
+                              (model.input_config["jet_features"], jet_vars)):
+        missing = set(requested) - set(stored)
+        if missing:
+            raise ValueError(f"{outdir} is missing features {sorted(missing)}. Regenerate the dataset.")
+
     # Pile up masking and basic input configuration filtering based on model config
     pu_mask = (data['class_label'] == class_labels['pileup'])
 
@@ -492,31 +484,23 @@ def load_data(outdir, percentage, model, test_ratio=0.1, fields=None, save_seed=
 
     return train_data, test_data, class_labels, input_vars, jet_vars, extra_vars
 
-def make_data(
-    infile='/eos/cms/store/cmst3/group/l1tr/sewuchte/l1teg/fp_jettuples_220926_170X_v0.1/All200_part0.root',
-    outdir='training_data/',
-    tag=INPUT_TAG,
-    jet_fields=JET_NN_FIELDS,
-    extras=EXTRA_FIELDS,
-    n_parts=N_PARTICLES,
-    ratio=1.0,
-    step_size="100MB",
-    tree="outnano/jets",
-    num_workers=8
-):
-    """
-    Process the data set in chunks from the input ntuples file.
+def make_data(config, signal=None):
+    """Prepare the training dataset or one signal sample with the same input settings."""
+    settings = config["data_config"]
+    sample = signal or settings
+    infile = sample["input"]
+    outdir = sample["output"]
+    tree = sample.get("tree", settings["tree"])
+    step_size = settings["step_size"]
+    num_workers = settings["num_workers"]
+    ratio = settings["ratio"]
 
-    Parameters:
-        infile (str): infile (str or iterable): ROOT file(s), folder(s), or wildcard pattern(s).
-        outdir (str): The output directory.
-        tag (str): Input tags to use from puppicands, defined in puppicand_fields.yml.
-        jet_fields (list): List of jet NN fields to use for training.
-        extras (str): Extra fields to store for plotting, defined in puppicand_fields.yml
-        n_parts (int): Number of constituent particles to use for tagging.
-        fraction (float) : fraction from (0-1) of data to process for training/testing
-        step_size (str): Step size for uproot iteration.
-    """
+    fields = [
+        "jet_pt_phys", "jet_eta_phys", "jet_reject", "jet_genmatch_pt", "jet_genmatch_lep_vis_pt",
+        "jet_muflav", "jet_tauflav", "jet_elflav", "jet_taucharge", "jet_genmatch_hflav", "jet_genmatch_pflav",
+        *settings["jet_fields"], *settings["extras"],
+    ]
+    fields.extend("jet_puppicand_" + field for field in config["input_config"]["basic_input_config"])
 
     # Count entries over the same sources that Uproot will iterate.
     data_sources = _uproot_source(infile, tree)
@@ -545,7 +529,7 @@ def make_data(
     num_entries_done = 0
     chunk = 0
 
-    for data in (pbar := tqdm(uproot.iterate(data_sources, filter_name=FILTER_PATTERN, how="zip", step_size=step_size, num_workers=num_workers))):
+    for data in (pbar := tqdm(uproot.iterate(data_sources, filter_name=fields, how="zip", step_size=step_size, num_workers=num_workers))):
         pbar.set_description(f'Processing chunk {chunk}')
 
         num_entries_done += len(data)  # count before cuts
@@ -561,10 +545,10 @@ def make_data(
 
         # If first chunk then save metadata of the dataset
         if chunk == 0:
-            _save_dataset_metadata(outdir, class_labels, tag, jet_fields, extras)
+            _save_dataset_metadata(outdir, class_labels, config)
 
         # Process and save training data for a given feature set
-        _process_chunk(data_split, tag=tag, jet_fields=jet_fields, extras=extras, n_parts=n_parts, chunk=chunk, outdir=outdir)
+        _process_chunk(data_split, config, chunk, outdir)
 
         # Number of chunk for indexing files
         chunk += 1

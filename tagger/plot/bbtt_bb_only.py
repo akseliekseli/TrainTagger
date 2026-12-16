@@ -20,7 +20,7 @@ from scipy.interpolate import interp1d
 
 #Imports from other modules
 from tagger.data.tools import extract_array, extract_nn_inputs, group_id_values
-from tagger.model.common import fromFolder
+from tagger.model.common import load_trained_model
 from common import MINBIAS_RATE, PT_CUTS, ETA_CUTS, WPs_CMSSW, find_rate, plot_ratio, get_bar_patch_data, pileup_score
 
 # Helpers
@@ -184,7 +184,7 @@ def derive_bbtt_WPs(model, minbias_path, ht_cut, apply_sel, signal_path, n_entri
     raw_event_id = extract_array(minbias, 'event', n_entries)
     raw_jet_pt = extract_array(minbias, 'jet_pt', n_entries)
     raw_jet_eta = extract_array(minbias, 'jet_eta_phys', n_entries)
-    raw_inputs, raw_jet_inputs = extract_nn_inputs(minbias, model.particle_input_vars, model.jet_input_vars, n_entries=n_entries)
+    raw_inputs, raw_jet_inputs = extract_nn_inputs(minbias, model, n_entries=n_entries)
 
     #Count number of total event
     n_events = len(np.unique(raw_event_id))
@@ -294,7 +294,7 @@ def bbtt_eff_HT(model, signal_path, score_type, apply_sel, n_entries=100000, tre
     raw_jet_eta = extract_array(signal, 'jet_eta_phys', n_entries)
     raw_tau_pt = extract_array(signal, 'jet_taupt', n_entries)
 
-    raw_inputs, raw_jet_inputs = extract_nn_inputs(signal, model.particle_input_vars, model.jet_input_vars, n_entries=n_entries)
+    raw_inputs, raw_jet_inputs = extract_nn_inputs(signal, model, n_entries=n_entries)
 
     #Group these attributes by event id, and filter out groups that don't have at least 4 elements
     event_id, grouped_arrays = group_id_values(raw_event_id, raw_jet_genpt, raw_jet_pt, raw_jet_eta, raw_tau_pt, raw_inputs, raw_jet_inputs, num_elements=4)
@@ -396,39 +396,33 @@ if __name__ == "__main__":
     """
     2 steps:
 
-    1. Derive working points: python bbtt.py --deriveWPs
-    2. Run efficiency based on the derived working points: python bbtt.py --eff
+    1. Derive working points: python bbtt.py --config "$config" --deriveWPs
+    2. Run efficiency based on the derived working points: python bbtt.py --config "$config" --eff
     """
 
     parser = ArgumentParser()
-    parser.add_argument('-m','--model_dir', default='output/baseline', help = 'Input model')
-    parser.add_argument('-s', '--signal', default='/eos/cms/store/cmst3/group/l1tr/sewuchte/l1teg/fp_jettuples_220926_170X_v0.1/GluGluHHTo2B2Tau_PU200.root' , help = 'Signal sample for HH->bbtt')
-    parser.add_argument('--minbias', default='/eos/cms/store/cmst3/group/l1tr/sewuchte/l1teg/fp_jettuples_220926_170X_v0.1/MinBias_PU200.root' , help = 'Minbias sample for deriving rates')
+    parser.add_argument("--config", "-y", required=True, help="Experiment YAML")
     parser.add_argument('--deriveRate', action='store_true', help='derive the rate for the bbtt seed')
-
-    #Different modes
     parser.add_argument('--deriveWPs', action='store_true', help='derive the working points for b-tagging')
     parser.add_argument('--eff', action='store_true', help='plot efficiency for HH->bbtt')
-
-    parser.add_argument('--tree', default='outnano/Jets', help='Tree within the ntuple containing the jets')
-
-    #Other controls
-    parser.add_argument('-n','--n_entries', type=int, default=1000, help = 'Number of data entries in root file to run over, can speed up run time, set to None to run on all data entries')
     args = parser.parse_args()
-
-    model = fromFolder(args.model_dir)
+    model = load_trained_model(args.config)
+    plot = model.config["plot_config"]["bbtt"]
+    minbias = model.config["plot_config"]["minbias"]
+    tree = model.config["data_config"]["tree"]
+    n_entries = plot["eff_entries"] if args.eff else plot["n_entries"]
 
     if args.deriveRate:
-        derive_rate(args.minbias, model, n_entries=args.n_entries,tree=args.tree)
+        derive_rate(minbias, model, n_entries=n_entries,tree=tree)
     if args.deriveWPs:
-        derive_bbtt_WPs(model, args.minbias, 220, 'bb', args.signal, n_entries=args.n_entries,tree=args.tree)
+        derive_bbtt_WPs(model, minbias, 220, 'bb', plot["signal"], n_entries=n_entries,tree=tree)
         gc.collect()
-        derive_bbtt_WPs(model, args.minbias, 220, 'all', args.signal, n_entries=args.n_entries,tree=args.tree)
+        derive_bbtt_WPs(model, minbias, 220, 'all', plot["signal"], n_entries=n_entries,tree=tree)
     elif args.eff:
-        bbtt_eff_HT(model, args.signal, 'raw', 'bb', n_entries=args.n_entries,tree=args.tree)
+        bbtt_eff_HT(model, plot["signal"], 'raw', 'bb', n_entries=n_entries,tree=tree)
         gc.collect()
-        bbtt_eff_HT(model, args.signal, 'raw', 'all', n_entries=args.n_entries,tree=args.tree)
+        bbtt_eff_HT(model, plot["signal"], 'raw', 'all', n_entries=n_entries,tree=tree)
         gc.collect()
-        bbtt_eff_HT(model, args.signal, 'qg', 'bb', n_entries=args.n_entries,tree=args.tree)
+        bbtt_eff_HT(model, plot["signal"], 'qg', 'bb', n_entries=n_entries,tree=tree)
         gc.collect()
-        bbtt_eff_HT(model, args.signal, 'qg', 'all', n_entries=args.n_entries,tree=args.tree)
+        bbtt_eff_HT(model, plot["signal"], 'qg', 'all', n_entries=n_entries,tree=tree)

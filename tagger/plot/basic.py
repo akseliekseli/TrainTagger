@@ -936,7 +936,7 @@ def filter_process(test_data, model, process_dir):
     Filter jets from specific signal process to create plots for specified signal processes.
     Comparison done through concatenation of sets to be compared and np unique to check for duplicates.
     """
-    train, _, class_labels = load_data(os.path.join("signal_process_data", process_dir), 100, model, test_ratio=0)[:3]
+    train, _, class_labels = load_data(process_dir, 100, model, test_ratio=0)[:3]
     train = to_ML(train, class_labels)
 
     # apply unique to sets to be compared, since there tend to be duplicates
@@ -951,11 +951,12 @@ def filter_process(test_data, model, process_dir):
 
 
 # <<<<<<<<<<<<<<<<< end of plotting functions, call basic to plot all of them
-def basic(model, signal_dirs):
+def basic(model):
     """
     Plot the basic ROCs for different classes. Does not reflect L1 rate
     Returns a dictionary of ROCs for each class
     """
+    config = model.config["plot_config"]
     plot_dir = os.path.join(model.output_directory, "plots/training")
 
     ROC_dict = {class_label: 0 for class_label in model.class_labels}
@@ -973,7 +974,8 @@ def basic(model, signal_dirs):
     pt_ratio = model_outputs[1]
 
     # Plot SHAP values
-    plot_shaply(model, test_dict, model.class_labels, plot_dir)
+    if config["shap"]:
+        plot_shaply(model, test_dict, model.class_labels, plot_dir)
 
     # Plot inclusive response and individual flavor
     response(model.class_labels, y_test, truth_pt_test, reco_pt_test, pt_ratio, plot_dir)
@@ -993,36 +995,36 @@ def basic(model, signal_dirs):
                 class_pairs.append(class_pair)
 
     # Make ROC binaries for complete test set and each signal process
-    for i in range(-1, len(signal_dirs), 1):
-        sample_plot_dir = os.path.join(model.output_directory, "plots/physics", f"binary_rocs_{signal_dirs[i]}")
-        if i == -1:
+    for signal in [None, *config["signal_processes"]]:
+        if signal is None:
             y_p, y_t = y_pred, y_test
             process_label = None
         else:
-            signal_indices, sample_data = filter_process(test_dict['basic_input'], model, signal_dirs[i])
+            name = os.path.basename(os.path.normpath(signal["output"]))
+            sample_plot_dir = os.path.join(model.output_directory, "plots/physics", f"binary_rocs_{name}")
+            signal_indices, sample_data = filter_process(test_dict['basic_input'], model, signal["output"])
             sample_raw_inputs = {
                 'basic_input': sample_data[0],
                 'jet_features': sample_data[1]
             }
             sample_preds,_ = model.predict(sample_raw_inputs)
             y_p, y_t = y_pred[signal_indices], y_test[signal_indices]
-            process_label = style.PROCESS_STYLE[signal_dirs[i]]
-            os.makedirs(binary_dir, exist_ok=True)
+            process_label = signal.get("label", style.PROCESS_STYLE.get(name, name))
 
         # Plot the binary ROCs for each class pair
         for class_pair in class_pairs:
-            binary_dir = os.path.join(sample_plot_dir, f"test_set") if i != -1 else plot_dir
+            binary_dir = os.path.join(sample_plot_dir, f"test_set") if signal is not None else plot_dir
             ROC_binary(y_p, y_t, model.class_labels, binary_dir, class_pair, model.results_dict,process_label)
-            if i != -1:
+            if signal is not None:
                 binary_dir = os.path.join(sample_plot_dir, "full_sample")
                 ROC_binary(sample_preds, sample_data[2], model.class_labels, binary_dir, class_pair, model.results_dict,process_label)
 
         # Add light vs b/charm/gluon combined plot
-        binary_dir_test = os.path.join(sample_plot_dir, "test_set") if i != -1 else plot_dir
+        binary_dir_test = os.path.join(sample_plot_dir, "test_set") if signal is not None else plot_dir
         ROC_jets(y_p, y_t, model.class_labels, binary_dir_test, process_label)
         ROC_taus(y_p, y_t, model.class_labels, binary_dir_test, process_label)
 
-        if i != -1:
+        if signal is not None:
             binary_dir_full = os.path.join(sample_plot_dir, "full_sample")
             ROC_jets(sample_preds, sample_data[2], model.class_labels, binary_dir_full, process_label)
             ROC_taus(sample_preds, sample_data[2], model.class_labels, binary_dir_full, process_label)

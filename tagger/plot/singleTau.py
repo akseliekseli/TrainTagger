@@ -22,7 +22,7 @@ from scipy.interpolate import interp1d
 
 #Imports from other modules
 from tagger.data.tools import extract_array, extract_nn_inputs, group_id_values
-from tagger.model.common import fromFolder
+from tagger.model.common import load_trained_model
 from common import MINBIAS_RATE, TAU_ETA_CUT, WPs_CMSSW, find_rate, plot_ratio, delta_r, eta_region_selection, get_bar_patch_data, pileup_score
 
 def get_interp_func(WP_path):
@@ -135,7 +135,7 @@ def derive_tau_WPs(model, minbias_path, target_rate=31, cmssw_model=False, n_ent
     raw_jet_pt = extract_array(minbias, 'jet_pt', n_entries)
     raw_jet_eta = extract_array(minbias, 'jet_eta_phys', n_entries)
     raw_jet_phi = extract_array(minbias, 'jet_phi_phys', n_entries)
-    raw_inputs, raw_jet_inputs = extract_nn_inputs(minbias, model.particle_input_vars, model.jet_input_vars, n_entries=n_entries)
+    raw_inputs, raw_jet_inputs = extract_nn_inputs(minbias, model, n_entries=n_entries)
 
     raw_cmssw_corr_pts = extract_array(minbias, 'jet_taupt', n_entries)
     raw_cmssw_scores = extract_array(minbias, 'jet_tauscore', n_entries)
@@ -249,7 +249,7 @@ def plot_bkg_rate_tau(model, minbias_path, n_entries=500000, tree='jetntuple/Jet
     eta_selection = np.abs(jet_eta) < 2.5
 
     #
-    nn_inputs, jet_inputs = extract_nn_inputs(minbias, model.particle_input_vars, model.jet_input_vars, n_entries=n_entries)
+    nn_inputs, jet_inputs = extract_nn_inputs(minbias, model, n_entries=n_entries)
     nn_inputs, jet_inputs = np.asarray(nn_inputs), np.asarray(jet_inputs)
 
     #Get the NN predictions
@@ -387,7 +387,7 @@ def eff_tau(model, signal_path, tree='jetntuple/Jets', n_entries=10000 ):
     jet_tauscore_raw = extract_array(signal, 'jet_tauscore', n_entries)
 
     #Get the model prediction
-    nn_inputs, jet_inputs = extract_nn_inputs(signal, model.particle_input_vars, model.jet_input_vars, n_entries=n_entries)
+    nn_inputs, jet_inputs = extract_nn_inputs(signal, model, n_entries=n_entries)
     nn_inputs, jet_inputs = np.asarray(nn_inputs), np.asarray(jet_inputs)
     raw_inputs_dict = {
         'basic_input': nn_inputs,
@@ -630,32 +630,26 @@ if __name__ == "__main__":
     """
     2 steps:
 
-    1. Derive working points: python singleTau.py --deriveWPs
-    2. Run efficiency based on the derived working points: python singleTau.py --eff
+    1. Derive working points: python singleTau.py --config "$config" --deriveWPs
+    2. Run efficiency based on the derived working points: python singleTau.py --config "$config" --eff
     """
 
     parser = ArgumentParser()
-    parser.add_argument('-m','--model_dir', default='output/baseline', help = 'Input model')
-    parser.add_argument('-v', '--vbf_sample', default='/eos/cms/store/cmst3/group/l1tr/sewuchte/l1teg/fp_jettuples_220926_170X_v0.1/VBFHToTauTau_PU200.root' , help = 'Signal sample for VBF -> ditaus')
-    parser.add_argument('--minbias', default='/eos/cms/store/cmst3/group/l1tr/sewuchte/l1teg/fp_jettuples_220926_170X_v0.1/MinBias_PU200.root' , help = 'Minbias sample for deriving rates')
-
-    #Different modes
+    parser.add_argument("--config", "-y", required=True, help="Experiment YAML")
     parser.add_argument('--deriveWPs', action='store_true', help='derive the working points for di-taus')
     parser.add_argument('--eff', action='store_true', help='plot efficiency for VBF-> tautau')
     parser.add_argument('--BkgRate', action='store_true', help='plot background rate for VBF->tautau')
-
-    #Other controls
-    parser.add_argument('-n','--n_entries', type=int, default=500000, help = 'Number of data entries in root file to run over, can speed up run time, set to None to run on all data entries')
-    parser.add_argument('--tree', default='outnano/Jets', help='Tree within the ntuple containing the jets')
-
     args = parser.parse_args()
-
-    model = fromFolder(args.model_dir)
+    model = load_trained_model(args.config)
+    plot = model.config["plot_config"]["singleTau"]
+    minbias = model.config["plot_config"]["minbias"]
+    tree = model.config["data_config"]["tree"]
+    n_entries = plot["n_entries"]
 
     if args.deriveWPs:
-        derive_tau_WPs(model, args.minbias, n_entries=args.n_entries, tree=args.tree, cmssw_model=True)
-        derive_tau_WPs(model, args.minbias, n_entries=args.n_entries, tree=args.tree)
+        derive_tau_WPs(model, minbias, n_entries=n_entries, tree=tree, cmssw_model=True)
+        derive_tau_WPs(model, minbias, n_entries=n_entries, tree=tree)
     elif args.BkgRate:
-        plot_bkg_rate_tau(model, args.minbias, n_entries=args.n_entries, tree=args.tree)
+        plot_bkg_rate_tau(model, minbias, n_entries=n_entries, tree=tree)
     elif args.eff:
-        eff_tau(model, args.vbf_sample, n_entries=args.n_entries, tree=args.tree)
+        eff_tau(model, plot["signal"], n_entries=n_entries, tree=tree)

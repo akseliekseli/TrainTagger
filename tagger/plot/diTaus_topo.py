@@ -26,7 +26,7 @@ from scipy.interpolate import interp1d
 #Imports from other modules
 from tagger.data.tools import extract_array, extract_nn_inputs, group_id_values, sort_arrays
 from common import MINBIAS_RATE, TAU_ETA_CUT, WPs_CMSSW, find_rate, plot_ratio, delta_r, eta_region_selection, get_bar_patch_data, pileup_score, x_vs_y
-from tagger.model.common import fromFolder
+from tagger.model.common import load_trained_model
 
 def calculate_topo_score(tau_plus, tau_minus, bkg, apply_light=False):
     #2=tau positive, 3=tau_negative
@@ -115,7 +115,7 @@ def derive_diTaus_topo_WPs(model, minbias_path, n_entries=100, tree='jetntuple/J
     raw_jet_pt = extract_array(minbias, 'jet_pt', n_entries).to_numpy()
     raw_jet_eta = extract_array(minbias, 'jet_eta_phys', n_entries)
     raw_jet_phi = extract_array(minbias, 'jet_phi_phys', n_entries)
-    raw_inputs, raw_jet_features = extract_nn_inputs(minbias, model.particle_input_vars, model.jet_input_vars, n_entries=n_entries)
+    raw_inputs, raw_jet_features = extract_nn_inputs(minbias, model, n_entries=n_entries)
     raw_inputs, raw_jet_features = np.asarray(raw_inputs), np.asarray(raw_jet_features)
     raw_inputs_dict = {
         'basic_input': raw_inputs,
@@ -289,7 +289,7 @@ def plot_bkg_rate_ditau_topo(model, minbias_path, n_entries=100, tree='jetntuple
     raw_cmssw_tau = extract_array(minbias, 'jet_tauscore', n_entries)
     raw_cmssw_taupt = extract_array(minbias, 'jet_taupt', n_entries)
 
-    raw_inputs, raw_jet_features = extract_nn_inputs(minbias, model.particle_input_vars, model.jet_input_vars, n_entries=n_entries)
+    raw_inputs, raw_jet_features = extract_nn_inputs(minbias, model, n_entries=n_entries)
     raw_inputs, raw_jet_features = np.asarray(raw_inputs), np.asarray(raw_jet_features)
     raw_inputs_dict = {
         'basic_input': raw_inputs,
@@ -424,7 +424,7 @@ def topo_eff(model, tau_eff_filepath, target_rate=28, tree='jetntuple/Jets', tag
     raw_cmssw_taupt = extract_array(signal, 'jet_taupt', n_entries)
 
     #NN related
-    raw_inputs, raw_jet_features = extract_nn_inputs(signal, model.particle_input_vars, model.jet_input_vars, n_entries=n_entries)
+    raw_inputs, raw_jet_features = extract_nn_inputs(signal, model, n_entries=n_entries)
     raw_inputs = np.asarray(raw_inputs)
     raw_jet_features = np.asarray(raw_jet_features) if model.jet_input_vars else None
     raw_inputs_dict = {
@@ -631,31 +631,24 @@ if __name__ == "__main__":
     """
     2 steps:
 
-    1. Derive working points: python diTaus.py --deriveWPs
-    2. Run efficiency based on the derived working points: python diTaus.py --eff
+    1. Derive working points: python diTaus.py --config "$config" --deriveWPs
+    2. Run efficiency based on the derived working points: python diTaus.py --config "$config" --eff
     """
     parser = ArgumentParser()
-    parser.add_argument('-m','--model_dir', default='output/baseline', help = 'Input model')
-    parser.add_argument('-v', '--vbf_sample', default='/eos/cms/store/cmst3/group/l1tr/sewuchte/l1teg/fp_jettuples_220926_170X_v0.1/VBFHToTauTau_PU200.root' , help = 'Signal sample for VBF -> ditaus')
-    parser.add_argument('--minbias', default='/eos/cms/store/cmst3/group/l1tr/sewuchte/l1teg/fp_jettuples_220926_170X_v0.1/MinBias_PU200.root' , help = 'Minbias sample for deriving rates')
-    parser.add_argument('--tag', default='vbf' , help = 'Tag used in the efficiency plot file names, to tell signal samples apart')
-
-    #Different modes
+    parser.add_argument("--config", "-y", required=True, help="Experiment YAML")
     parser.add_argument('--deriveWPs', action='store_true', help='derive the working points for di-taus')
     parser.add_argument('--BkgRate', action='store_true', help='plot background rate for VBF->tautau')
     parser.add_argument('--eff', action='store_true', help='plot efficiency for VBF-> tautau')
-
-    #Other controls
-    parser.add_argument('-n','--n_entries', type=int, default=10000, help = 'Number of data entries in root file to run over, can speed up run time, set to None to run on all data entries')
-    parser.add_argument('--tree', default='outnano/Jets', help='Tree within the ntuple containing the jets')
-
     args = parser.parse_args()
-
-    model = fromFolder(args.model_dir)
+    model = load_trained_model(args.config)
+    plot = model.config["plot_config"]["diTaus_topo"]
+    minbias = model.config["plot_config"]["minbias"]
+    tree = model.config["data_config"]["tree"]
+    n_entries = plot["n_entries"]
 
     if args.deriveWPs:
-        derive_diTaus_topo_WPs(model, args.minbias, n_entries=args.n_entries, tree=args.tree)
+        derive_diTaus_topo_WPs(model, minbias, n_entries=n_entries, tree=tree)
     elif args.BkgRate:
-        plot_bkg_rate_ditau_topo(model, args.minbias, n_entries=args.n_entries, tree=args.tree)
+        plot_bkg_rate_ditau_topo(model, minbias, n_entries=n_entries, tree=tree)
     elif args.eff:
-        topo_eff(model, args.vbf_sample, n_entries=args.n_entries, tree=args.tree, tag=args.tag)
+        topo_eff(model, plot["signal"], n_entries=n_entries, tree=tree, tag=plot["tag"])

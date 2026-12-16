@@ -1,12 +1,11 @@
 """Common utilities for usage across all model child classes
 Includes attention layers
-Include from Yaml and Folder loading functionality
+Load models from a configuration dictionary or saved folder.
 
 Written 28/05/2025 cebrown@cern.ch
 """
 
 import os
-import shutil
 
 import numpy as np
 import yaml
@@ -16,35 +15,26 @@ from math import cos, pi
 from tagger.model.JetTagModel import JetModelFactory, JetTagModel
 
 
-def fromYaml(yaml_path: str, folder: str, recreate: bool = True) -> JetTagModel:
-    """Create a model directly from a yaml input file
-
-    Args:
-        yaml_path (str): Path to yaml file
-        folder (str): Output saving folder for model
-        recreate (bool, optional): Rewrite the output directory?. Defaults to True.
-
-    Returns:
-        JetTagModel: The model
-    """
-
-    with open(yaml_path, 'r') as stream:
-        yaml_dict = yaml.safe_load(stream)
-
+def fromConfig(config, folder, save_config=True) -> JetTagModel:
     # Create a model based on what is specified in the yaml 'model' field
     # Model must be registered for this to function
-    model = JetModelFactory.create_JetTagModel(yaml_dict['model'], folder)
-    # Validate yaml dict before loading
-    model.schema.validate(yaml_dict)
-    model.load_yaml(yaml_path)
-    if recreate:
-        # Remove output dir if exists
-        if os.path.exists(folder):
-            shutil.rmtree(folder)
-            print(f"Re-created existing directory: {folder}.")
-            # Create dir to save results
+    model = JetModelFactory.create_JetTagModel(config['model'], folder)
+    # Each model validates its own sections, independently of the workflow.
+    model.schema.validate({k: v for k, v in config.items() if k not in ("experiment", "data_config", "plot_config")})
+    model.load_config(config)
+    if save_config:
         os.makedirs(folder)
-        os.system('cp ' + yaml_path + ' ' + folder)
+        with open(os.path.join(folder, "config.yaml"), "w") as stream:
+            yaml.safe_dump(config, stream, sort_keys=False)
+    return model
+
+
+def load_trained_model(path):
+    with open(path) as stream:
+        config = yaml.safe_load(stream)
+    folder = config["experiment"]["output"]
+    model = fromConfig(config, folder, save_config=False)
+    model.load(folder)
     return model
 
 
@@ -60,17 +50,20 @@ def fromFolder(save_path: str, newoutput_dir: str = "None") -> JetTagModel:
     """
     if newoutput_dir != "None":
         folder = newoutput_dir
-        recreate = True
+        save_config = True
     else:
         folder = save_path
-        recreate = False
+        save_config = False
 
-    for file in os.listdir(folder):
-        if file.endswith(".yaml"):
-            yaml_path = os.path.join(folder, file)
+    yaml_path = os.path.join(save_path, "config.yaml")
+    if not os.path.isfile(yaml_path):
+        # Older model folders kept the original YAML filename.
+        filename, = [name for name in os.listdir(save_path) if name.endswith(".yaml")]
+        yaml_path = os.path.join(save_path, filename)
 
-    model = fromYaml(yaml_path, folder, recreate=recreate)
-    model.load(folder)
+    with open(yaml_path) as stream:
+        model = fromConfig(yaml.safe_load(stream), folder, save_config=save_config)
+    model.load(save_path)
     return model
 
 def log_beta_schedule(epoch, max_epochs=100):

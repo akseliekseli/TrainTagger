@@ -3,10 +3,11 @@ from argparse import ArgumentParser
 
 # Third parties
 import numpy as np
+import yaml
 
 # Import from other modules
 from tagger.data.tools import load_data, to_ML
-from tagger.model.common import fromFolder, fromYaml
+from tagger.model.common import fromConfig, load_trained_model
 from tagger.plot.basic import basic
 
 
@@ -91,7 +92,7 @@ def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, 
         6: 1.0,  # muon
         7: 1.0,  # electron
     }
-    if model.training_config['pileup']:
+    if "pileup" in class_labels:
         weights_per_class[8] = 1.0  # pileup
 
     for idx in class_labels.values():
@@ -125,10 +126,11 @@ def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, 
         return None
     return sample_weights
 
-def train(model, out_dir, percent):
-
-    # Load the data, class_labels and input variables name, not really using input variable names to be honest
-    data_train, data_test, class_labels, input_vars, jet_vars, extra_vars = load_data("training_data/", percent, model,save_seed=True)
+def train(model):
+    config = model.config
+    data_train, data_test, class_labels, input_vars, jet_vars, extra_vars = load_data(
+        config["data_config"]["output"], config["experiment"]["training_percentage"], model, save_seed=True
+    )
     input_vars = [var for var in input_vars if var in model.input_config['basic_input_config']] # keep only the input variables that are in the model's input config
     jet_vars = [var for var in jet_vars if var in model.input_config['jet_features']]
     model.set_labels(
@@ -155,7 +157,7 @@ def train(model, out_dir, percent):
         'jet_features': jet_features_test,
     }
     test_dict, _ = model.prepare_inputs(raw_inputs_test)  # to set the input keys
-    save_test_data(out_dir, test_dict, y_test, truth_pt_test, reco_pt_test)
+    save_test_data(model.output_directory, test_dict, y_test, truth_pt_test, reco_pt_test)
 
     # Calculate the sample weights for training
     jet_weights = []
@@ -205,28 +207,13 @@ def train(model, out_dir, percent):
 if __name__ == "__main__":
 
     parser = ArgumentParser()
-    # Training argument
-    parser.add_argument(
-        '-o', '--output', default='output/baseline', help='Output model directory path, also save evaluation plots'
-    )
-    parser.add_argument('-p', '--percent', default=100, type=int, help='Percentage of how much processed data to train on')
-    parser.add_argument(
-        '-y', '--yaml_config', default='tagger/model/configs/baseline_larger.yaml', help='YAML config for model'
-    )
-
-    # Basic ploting
-    parser.add_argument('--plot-basic', action='store_true', help='Plot all the basic performance if set')
-    parser.add_argument(
-        '-sig', '--signal-processes', default=[], nargs='*', help='Specify all signal process for individual plotting'
-    )
-
+    parser.add_argument("--config", "-y", "--yaml_config", required=True, help="Experiment YAML")
+    parser.add_argument("--plot-basic", action="store_true", help="Plot a trained model")
     args = parser.parse_args()
 
     if args.plot_basic:
-        # All the basic plots!
-        model = fromFolder(args.output)
-        basic(model, args.signal_processes)
-
+        basic(load_trained_model(args.config))
     else:
-        model = fromYaml(args.yaml_config, args.output)
-        train(model, args.output, args.percent)
+        with open(args.config) as stream:
+            config = yaml.safe_load(stream)
+        train(fromConfig(config, config["experiment"]["output"]))

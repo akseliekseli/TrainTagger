@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 import matplotlib
 import mplhep as hep
 import tagger.plot.style as style
-from tagger.model.common import fromFolder
+from tagger.model.common import load_trained_model
 
 from tensorflow.keras.models import Model
 
@@ -185,11 +185,9 @@ def pt_weights_plotting(model, inputs, y_test, layer_name, plot_path):
 
 if __name__ == "__main__":
     parser = ArgumentParser()
-    parser.add_argument('-m', '--model-dir', required=True, help='model directory')
+    parser.add_argument("--config", "-y", required=True, help="Experiment YAML")
     args = parser.parse_args()
-
-    # Load model
-    model = model = fromFolder(args.model_dir)
+    model = load_trained_model(args.config)
 
     # Load testing data
     test_dict = np.load(f"{model.output_directory}/testing_data/test_dict.npz", allow_pickle=False)

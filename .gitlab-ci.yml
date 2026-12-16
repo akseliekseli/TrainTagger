@@ -16,7 +16,6 @@ include:
 # BBTT = Which dataset to use for BBTauTau efficiency studies
 # BBTT_EOS_DIR = Which folder to find the BBTauTau dataset in
 # VBFHTAUTAU = Which dataset to use for the VBF->H->TauTau studies
-# SIGNAL = Which dataset to use for a specific signal set of ROC curves
 # EOS_DATA_DIR = Data directory on eos containing the  above root files
 # EOS_DATA_DIR = Where to find the train, minbias, vbfhtautau and signal datasets
 # EOS_STORAGE_DIR = Directory to store output products

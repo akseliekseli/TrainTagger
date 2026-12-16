@@ -6,11 +6,11 @@ echo $2
 
 if [ "$1" == "False" ] && [ "$2" == "False" ]; then
     echo "Begin Training....."
-    python tagger/train/train.py -p 50 -y tagger/model/configs/$Config -o output/$Model
+    python tagger/train/train.py --config "tagger/model/configs/$Config"
     eos cp ${EOS_STORAGE_DIR}/${EOS_STORAGE_DATADIR}/signal_process_data.tgz .
     tar -xf signal_process_data.tgz
     echo "Begin Testing....."
-    python tagger/train/train.py --plot-basic -sig $SIGNAL -y tagger/model/configs/$Config -o output/$Model
+    python tagger/train/train.py --plot-basic --config "tagger/model/configs/$Config"
     cd output/$Model/model
     eos mkdir -p ${EOS_STORAGE_DIR}/${EOS_STORAGE_SUBDIR}/model
     eos cp saved_model.keras ${EOS_STORAGE_DIR}/${EOS_STORAGE_SUBDIR}/model/
@@ -32,5 +32,5 @@ else
     eos cp ${MODEL_LOCATION}/signal_process_data.tgz .
     tar -xf signal_process_data.tgz
     mkdir -p output/$Model/plots/training
-    python tagger/train/train.py --plot-basic -sig $SIGNAL -y tagger/model/configs/$Config -o output/$Model
+    python tagger/train/train.py --plot-basic --config "tagger/model/configs/$Config"
 fi

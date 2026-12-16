@@ -46,28 +46,16 @@ conda activate tagger
 #Run this to add the scripts in this directory to your python path
 source setup.sh
 
-#Choose which model to run from the configs in `tagger/train/model/configs` e.g. the baseline deepset model:
+config=tagger/model/configs/HGQ2/DeepSets_HGQ2.yaml
+python tagger/data/make_data.py --config "$config"
+python tagger/train/train.py --config "$config"
+python tagger/train/train.py --config "$config" --plot-basic
 
-export Model=baseline
+# Physics validation
+python tagger/plot/bbbb.py --config "$config" --deriveWPs
+python tagger/plot/bbbb.py --config "$config" --eff
 
-#Prepare the data
-python tagger/data/make_data.py
-
-#Train the model
-python tagger/train/train.py -y tagger/model/configs/$Model.yaml -o output/$Model
-
-#Make some basic validation plots
-python tagger/train/train.py --plot-basic -y tagger/model/configs/$Model.yaml -o output/$Model
-
-#Make other plots for bbbb/di-taus final state for example:
-python bbbb.py --deriveWPs  -m output/$Model
-python bbbb.py --eff -m output/$Model
-
-#Or for di-taus
-python tagger/plot/diTaus.py -m output/$Model
-python tagger/plot/diTaus.py --BkgRate -m output/$Model
-python tagger/plot/diTaus.py --eff -m output/$Model
-
+Model=DeepSetsHGQ2
 #Synthesize the model (with wrapper and CMMSSW)
 python tagger/firmware/hls4ml_convert.py -m output/$Model -o output/$Model/firmware
 ```
@@ -106,46 +94,31 @@ source setup.sh
 ```
 
 
-Then, to prepare the data for training:
+Choose one YAML under `tagger/model/configs` and use it for all three commands above.
+Paths are relative to the working directory. The examples expect the 17X ROOT files under `data/`.
+On LXPlus you can link that directory to EOS if it does not already exist.
 
-```
-python tagger/data/make_data.py
-```
-
-This prepare the data using the default options(look into the script to see what the options are). If you want to customize the input data path, or the data step size for `uproot.iterate`, then you can use the full options
-
-```
-python tagger/data/make_data.py --make-data -i <your-rootfile> -s <custom-step-size>
+```bash
+ln -sT /eos/cms/store/cmst3/group/l1tr/sewuchte/l1teg/fp_jettuples_240926_170X_v0.1_full data
 ```
 
-This automatically create a new directory: `training_data` (it will ask before removing the exisiting one), and writes the data into it. Then, to train the model:
-
-```
-python tagger/train/train.py -y tagger/model/configs/baseline.yaml -o output/baseline
-```
-
-The model configs are defined in `tagger/model/configs` and passed to the training scripts with the -y option. Hyperparameters are defined in these configs. -o specifies where to save the model output
+- `data_config.input` accepts ROOT files, folders or glob patterns. Training reads the prepared chunks from `data_config.output`.
+- `input_config.basic_input_config` defines the particle fields in storage order. Regenerate the data after changing fields or padding.
+- `experiment.training_percentage` selects the fraction of chunks to train on (50 by default, 100 for all). Choose a fresh `experiment.output` directory for each run. Training saves the full YAML there.
+- `plot_config.shap` enables SHAP plots. Each entry in `plot_config.signal_processes` supplies an input and output directory for a separate sample, with optional `tree` and `label`. Use `[]` for inclusive plots only.
 
 # 3. Physics Validation
 
-Various physics validation plots can be make using the `tagger/plot` modules, the plots are divided into different final states, such as `bbbb.py`, to use the script, you need to derive the working points before evaluating the background rate/efficiency. The -m points the plotting script at the model to load and use for evaluating
-
-```
-python tagger/plot/bbbb.py --deriveWPs -n <number of samples to use, usually ~1M> -m output/baseline
-```
-
-then, evaluate the efficiency using:
-
-```
-python tagger/plot/bbbb.py --eff -n <number of samples to use, usually ~500k> -m output/baseline
-```
+Use the same YAML for `bbbb`, `bbtt`, `diTaus`, `diTaus_topo` and `singleTau`.
+The channel settings under `plot_config` select the signal sample and event counts.
+Set `plot_config.minbias` to the background file. Run `--deriveWPs` before `--eff`.
 
 # 4. Synthesize the model to HDL Codes
 
 To synthesize the model into HDL codes, we first need use `hls4ml` on the -m model and output to -o:
 
 ```
-python tagger/firmware/hls4ml_convert.py -m output/baseline -o output/baseline/firmware
+python tagger/firmware/hls4ml_convert.py -m output/DeepSetsHGQ2 -o output/DeepSetsHGQ2/firmware
 ```
 
 Then, these codes are synthesize again with an hls wrapper, and CMSSW:
@@ -211,45 +184,8 @@ firmware_convert(firmware_dir, build)
 
 Secondly, add your model to the tagger/model/model_modules.py MODEL_MODULES dictionary of the form "MyModel" : "tagger.model.subfolder.MyModel"
 
-Finally, add your config yaml to `tagger/model/configs/subfolder`
-
-The config must follow in style to the others present and contains your model hyperparameters. The hyperparameters are automatically loaded when the model is created either from the original yaml or from a saved model folder.
-They are accessed in your model class with, for example, `self.model_config['name']`. The internal hyperparameters in each dictionary are for you to decide and access when building and compiling your model. Below is the minimum requirements for your yaml config:
-```
-model: MyModel #! This must be the same as the name you registered you model with in the JetModelFactory.register
-run_config :
-  verbose : 2
-  debug : True
-
-model_config :
-  name : baseline
-
-quantization_config:
-
-training_config :
-  weight_method: "onlyclass"
-  validation_split : 0.1
-```
-OPTIONAL if you want to run firmware synthesis
-```
-firmware_config:
-  input_precision: 'ap_fixed<24,12,AP_RND,AP_SAT>'
-  class_precision: 'ap_ufixed<24,12,AP_RND,AP_SAT>'
-  reg_precision: 'ap_fixed<16,6,AP_RND,AP_SAT>'
-
-  clock_period : 2.5
-  fpga_part : 'xcvu13p-flga2577-2-e'
-
-  project_name: 'MyModel_test'
-```
-
-To train your new model just specify the new yaml when training e.g.
-
-```
-python tagger/train/train.py -y tagger/model/configs/subfolder/mymodel.yaml -o output/mymodel
-```
-
-Your yaml file will be validated in the pre-commit-hooks. If your config adds extra parameters that are necessary for your model variant to run add these variables in the tagger/model/configs/scheme.py file with a new elif path for your specific model type.
+Copy a complete YAML under `tagger/model/configs`, set `model` to the registered name and update the model-specific sections.
+The model schema validates these sections. The full configuration is available as `self.config`.
 
 # Continous Integration
 
@@ -264,7 +200,7 @@ The CI will carry out dataset creation, training, evaluation, model synthesis, e
 - **data**: creates the training data. This step is repeated for all new branches and needs to be manually triggered. It will use data ```${EOS_DATA_DIR}/${TRAIN}``` and save its output to ```${EOS_STORAGE_DIR}/${EOS_STORAGE_DATADIR}```
 
   Once it has been completed once it will not run again unless changes are made to the ```tagger/data``` directory
-- **train**: runs the training of a new model and some basic plotting scripts. The training runs on the data steps output and the plotting will run on a test set of this. There is also the option of doing signal specific ROC curves. The signal for this is specified by the ```${SINAL}``` CI variable. These output plots are found in the ```plots/training``` website area.
+- **train**: runs the training of a new model and some basic plotting scripts. The training runs on the data steps output and the plotting will run on a test set of this. There is also the option of doing signal specific ROC curves. Signals are defined in `plot_config.signal_processes`. These output plots are found in the ```plots/training``` website area.
 
   If you are not wanting to train the model and just look at plotting and firmware developments there is an option to run this training step to just produce the basic plots and to run the entire rest of the pipeline on the current in production CMSSW model. This is controlled by the ```${RERUN_ON_TAG}``` variable, set it to ```'True'``` if you want to run on the ```${TAG}``` model. The output of the pipeline will no longer be in a seperate branch area of the website and will instead be uploaded [here](https://cms-l1t-jet-tagger.web.cern.ch/TrainTagger/tags/v0.0.0/test/).
 

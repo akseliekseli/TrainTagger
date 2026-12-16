@@ -1,3 +1,44 @@
+experiment:
+  output: output/DeepSetFloat
+  training_percentage: 50
+
+data_config:
+  input: [data/DYToLL_M10To50_PU200.root, data/DYToLL_M50_PTLL200To400_PU200.root,
+          data/DYToLL_M50_PTLL400To600_PU200.root, data/DYToLL_M50_PTLL600ToInf_PU200.root,
+          data/DYToLL_M50_PU200.root, data/GluGluHHTo2B2Tau_PU200.root, data/GluGluHHTo4B_PU200.root,
+          data/GluGluHToGG_PU200.root, data/GluGluHToTauTau_PU200.root, data/QCD_Pt120To170_PU200.root,
+          data/QCD_Pt15To3000_PU200.root, data/QCD_Pt170To300_PU200.root, data/QCD_Pt20To30_PU200.root,
+          data/QCD_Pt300To470_PU200.root, data/QCD_Pt30To50_PU200.root, data/QCD_Pt470To600_PU200.root,
+          data/QCD_Pt50To80_PU200.root, data/QCD_Pt600ToInf_PU200.root, data/QCD_Pt80To120_PU200.root,
+          data/TTHto2B_PU200.root, data/TTHto2C_PU200.root, data/TT_PU200.root,
+          data/TTToSemileptonic_PU200.root, data/VBFHToBB_PU200.root, data/VBFHToCC_PU200.root,
+          data/VBFHToCC_ext1_PU200.root, data/VBFHToInvisible_PU200.root,
+          data/VBFHToInvisible_ext1_PU200.root, data/VBFHToTauTau_ext_PU200.root,
+          data/VBFHToTauTau_PU200.root, data/WJetsToLNu_PU200.root, data/WplusH_Hto2B_WtoLNu_PU200.root,
+          data/WplusH_Hto2C_WtoLNu_PU200.root, data/XtoHH_MX_1000To4000_PU200.root,
+          data/XtoHH_MX_140To780_PU200.root, data/ZH_Hto2C_Zto2L_PU200.root,
+          data/ZprimeToTauTau_M1500_PU200.root, data/ZprimeToTauTau_M500_PU200.root]
+  output: training_data
+  tree: outnano/Jets
+  step_size: 100MB
+  num_workers: 8
+  ratio: 1.0
+  n_particles: 16
+  jet_fields: [jet_pt, jet_eta, jet_phi, jet_pt_log]
+  extras: [jet_pt_phys, jet_genmatch_pt, jet_eta_phys, jet_phi_phys]
+
+plot_config:
+  shap: true
+  minbias: data/MinBias_PU200.root
+  bbbb: {signal: data/GluGluHHTo4B_PU200.root, n_entries: 650000, eff_entries: 500000}
+  bbtt: {signal: data/GluGluHHTo2B2Tau_PU200.root, n_entries: 650000, eff_entries: 500000, rate: 14}
+  diTaus: {signal: data/VBFHToTauTau_PU200.root, n_entries: 650000, eff_entries: 500000, seedcone_eff: false}
+  diTaus_topo: {signal: data/VBFHToTauTau_PU200.root, n_entries: 1000000, tag: vbf}
+  singleTau: {signal: data/VBFHToTauTau_PU200.root, n_entries: 1000000}
+  signal_processes:
+    - input: data/TT_PU200.root
+      output: signal_process_data/TT_PU200
+
 model: DeepSetModelFloat
 run_config :
   verbose : 2
@@ -15,8 +56,6 @@ model_config :
 quantization_config:
 
 input_config:
-  # Specify inputs for the model here, order is defined in data/puppicand.yaml. New inputs should always
-  # be added here and in puppicands yaml
   basic_input_config: ["pt", "pt_rel", "pt_log", "deta", "dphi", "mass", "isPhoton", "isElectronPlus",
     "isElectronMinus", "isMuonPlus", "isMuonMinus", "isNeutralHadron", "isChargedHadronPlus",
     "isChargedHadronMinus", "z0", "dxy", "isfilled", "puppiweight", "emid", "quality"] # features to use in the basic_input

@@ -10,7 +10,6 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 import numpy.typing as npt
-import yaml
 from schema import Schema, And, Use, Optional
 
 from tagger.plot.basic import loss_history
@@ -63,16 +62,8 @@ class JetTagModel(ABC):
                   "num_threads" : And(int, lambda s: 1 <= s <= 128),
                  }
 
-    def load_yaml(self, yaml_path: str):
-        """Load config dictionaries
-
-        Args:
-            yaml_path (str): Path to yaml file
-        """
-
-        with open(yaml_path, 'r') as stream:
-            yaml_dict = yaml.safe_load(stream)
-
+    def load_config(self, yaml_dict):
+        self.config = yaml_dict
         self.run_config = yaml_dict['run_config']
         self.model_config = yaml_dict['model_config']
         self.quantization_config = yaml_dict['quantization_config']

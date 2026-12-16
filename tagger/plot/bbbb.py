@@ -20,7 +20,7 @@ from scipy.interpolate import interp1d
 
 #Imports from other modules
 from tagger.data.tools import extract_array, extract_nn_inputs, group_id_values
-from tagger.model.common import fromFolder
+from tagger.model.common import load_trained_model
 from common import MINBIAS_RATE, PT_CUT, ETA_CUT, HT_CUT, WPs_CMSSW, find_rate, plot_ratio, get_bar_patch_data, x_vs_y, pileup_score
 
 # Helpers
@@ -162,7 +162,7 @@ def derive_bbbb_WPs(model, minbias_path, apply_sel, apply_light, target_rate=14,
     raw_event_id = extract_array(minbias, 'event', n_entries)
     raw_jet_pt = extract_array(minbias, 'jet_pt', n_entries)
     raw_jet_eta = extract_array(minbias, 'jet_eta_phys', n_entries)
-    raw_inputs, raw_jet_inputs = extract_nn_inputs(minbias, model.particle_input_vars, model.jet_input_vars, n_entries=n_entries)
+    raw_inputs, raw_jet_inputs = extract_nn_inputs(minbias, model, n_entries=n_entries)
 
     #Count number of total event
     n_events = len(np.unique(raw_event_id))
@@ -255,7 +255,7 @@ def load_inputs(path, n_entries=100000, tree='outnano/Jets', model=None):
     raw_jet_pt = extract_array(minbias, 'jet_pt', n_entries)
     raw_jet_eta = extract_array(minbias, 'jet_eta_phys', n_entries)
     raw_cmssw_bscore = extract_array(minbias, 'jet_bjetscore', n_entries)
-    raw_inputs, raw_jet_inputs = extract_nn_inputs(minbias, model.particle_input_vars, model.jet_input_vars, n_entries=n_entries) if model is not None else None
+    raw_inputs, raw_jet_inputs = extract_nn_inputs(minbias, model, n_entries=n_entries) if model is not None else None
 
     #Count number of total event
     n_events = len(np.unique(raw_event_id))
@@ -349,7 +349,7 @@ def bbbb_eff(model, signal_path, minbias_path, apply_sel, apply_light, n_entries
         raw_gen_mHH = None
 
     # Load the inputs
-    raw_inputs, raw_jet_inputs = extract_nn_inputs(signal, model.particle_input_vars, model.jet_input_vars, n_entries=n_entries)
+    raw_inputs, raw_jet_inputs = extract_nn_inputs(signal, model, n_entries=n_entries)
 
     #Group event_id, gen_mHH, and genpt separately
     if raw_gen_mHH is not None:
@@ -632,28 +632,22 @@ if __name__ == "__main__":
     """
     2 steps:
 
-    1. Derive working points: python bbbb.py --deriveWPs
-    2. Run efficiency based on the derived working points: python bbbb.py --eff
+    1. Derive working points: python bbbb.py --config "$config" --deriveWPs
+    2. Run efficiency based on the derived working points: python bbbb.py --config "$config" --eff
     """
 
     parser = ArgumentParser()
-    parser.add_argument('-m','--model_dir', default='output/baseline', help = 'Input model')
-    parser.add_argument('-s', '--sample', default='/eos/cms/store/cmst3/group/l1tr/sewuchte/l1teg/fp_jettuples_220926_170X_v0.1/GluGluHHTo4B_PU200.root' , help = 'Signal sample for HH->bbbb')
-    parser.add_argument('--minbias', default='/eos/cms/store/cmst3/group/l1tr/sewuchte/l1teg/fp_jettuples_220926_170X_v0.1/MinBias_PU200.root' , help = 'Minbias sample for deriving rates')
-
-    #Different modes
+    parser.add_argument("--config", "-y", required=True, help="Experiment YAML")
     parser.add_argument('--deriveWPs', action='store_true', help='derive the working points for b-tagging')
     parser.add_argument('--eff', action='store_true', help='plot efficiency for HH->4b')
-
-    parser.add_argument('--tree', default='outnano/Jets', help='Tree within the ntuple containing the jets')
-
-    #Other controls
-    parser.add_argument('-n','--n_entries', type=int, default=1000, help = 'Number of data entries in root file to run over, can speed up run time, set to None to run on all data entries')
     args = parser.parse_args()
-
-    model = fromFolder(args.model_dir)
+    model = load_trained_model(args.config)
+    plot = model.config["plot_config"]["bbbb"]
+    minbias = model.config["plot_config"]["minbias"]
+    tree = model.config["data_config"]["tree"]
+    n_entries = plot["eff_entries"] if args.eff else plot["n_entries"]
 
     if args.deriveWPs:
-        derive_bbbb_WPs(model, args.minbias, False, False, n_entries=args.n_entries,tree=args.tree)
+        derive_bbbb_WPs(model, minbias, False, False, n_entries=n_entries,tree=tree)
     elif args.eff:
-        bbbb_eff(model, args.sample, args.minbias, False, False, n_entries=args.n_entries,tree=args.tree)
+        bbbb_eff(model, plot["signal"], minbias, False, False, n_entries=n_entries,tree=tree)

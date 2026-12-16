@@ -46,7 +46,7 @@ conda activate tagger
 #Run this to add the scripts in this directory to your python path
 source setup.sh
 
-config=tagger/model/configs/HGQ2/DeepSets_HGQ2.yaml
+config=configs/HGQ2/DeepSets_HGQ2.yaml
 python tagger/data/make_data.py --config "$config"
 python tagger/train/train.py --config "$config"
 python tagger/train/train.py --config "$config" --plot-basic
@@ -94,7 +94,7 @@ source setup.sh
 ```
 
 
-Choose one YAML under `tagger/model/configs` and use it for all three commands above.
+Choose one YAML under `configs` and use it for all three commands above.
 Paths are relative to the working directory. The examples expect the 17X ROOT files under `data/`.
 On LXPlus you can link that directory to EOS if it does not already exist.
 
@@ -184,7 +184,7 @@ firmware_convert(firmware_dir, build)
 
 Secondly, add your model to the tagger/model/model_modules.py MODEL_MODULES dictionary of the form "MyModel" : "tagger.model.subfolder.MyModel"
 
-Copy a complete YAML under `tagger/model/configs`, set `model` to the registered name and update the model-specific sections.
+Copy a complete YAML under `configs`, set `model` to the registered name and update the model-specific sections.
 The model schema validates these sections. The full configuration is available as `self.config`.
 
 # Continous Integration

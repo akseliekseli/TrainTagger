@@ -200,3 +200,4 @@ cython_debug/
 #.idea/
 
 scripts/repair_eos_chunks.py
+ngt-traintagger.yaml

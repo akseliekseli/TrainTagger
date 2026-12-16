@@ -1138,9 +1138,12 @@ def basic(model, signal_dirs, data_dir):
         signal_classes=signal_classes,
         mass_centers=(20, 30, 40, 50, 60, 70, 80, 90),
         mass_window=2.0,
-        pt_cuts=(0.0, 50.0, 100.0),
+        #pt_cuts=(0.0, 50.0, 100.0),
         target_rate_hz=50000,
     )
+
+    from tagger.plot.nprong.sc8_diagnostics import plot_sc8_diagnostics
+    plot_sc8_diagnostics(plot_data)
     print(f"RUNTIME: plot_turn_on_curve_mass {time.time()-start:.3f} s")
     
     from tagger.plot.nprong.plot_turn_on_curve_pT import plot_turn_on_curve_pT

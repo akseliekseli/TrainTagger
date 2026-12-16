@@ -8,9 +8,7 @@ classes:
   H_gg:
     - H_gg
   H_tautau:
-    - H_tauhtaue
     - H_tauhtauh
-    - H_tauhtaum
   QCD:
     - QCD_bb
     - QCD_b

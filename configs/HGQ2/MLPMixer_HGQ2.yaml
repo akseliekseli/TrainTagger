@@ -3,6 +3,7 @@ experiment:
   training_percentage: 50
 
 data_config:
+  jet_collection: sc4
   input: [data/DYToLL_M10To50_PU200.root, data/DYToLL_M50_PTLL200To400_PU200.root,
           data/DYToLL_M50_PTLL400To600_PU200.root, data/DYToLL_M50_PTLL600ToInf_PU200.root,
           data/DYToLL_M50_PU200.root, data/GluGluHHTo2B2Tau_PU200.root, data/GluGluHHTo4B_PU200.root,

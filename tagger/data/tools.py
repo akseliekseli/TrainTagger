@@ -12,6 +12,8 @@ import numpy as np
 import uproot
 from tqdm import tqdm
 
+from . import sc8
+
 gc.set_threshold(0)
 
 # >>>>>>>>>>>>>>>>>>>PRIVATE FUNCTIONS<<<<<<<<<<<<<<<<<<<<<<
@@ -171,6 +173,8 @@ def _make_nn_inputs(data_split, config):
     data_split['nn_inputs'] = inputs
 
     # jet inputs
+    if not jet_fields:
+        return
     inputs_jets = ak.concatenate([data_split[jet_field][:, np.newaxis] for jet_field in jet_fields], axis=1)
     data_split['nn_jet_features'] = inputs_jets
 
@@ -195,11 +199,13 @@ def _save_chunk_metadata(metadata_file, chunk, entries, outfile):
 
     return
 
-def _save_dataset_metadata(outdir, class_labels, config):
+def _save_dataset_metadata(outdir, class_labels, config, **sample_info):
 
     dataset_metadata_file = os.path.join(outdir, 'variables.json')
 
     metadata = {
+        "jet_collection": config["data_config"].get("jet_collection", "sc4"),
+        **sample_info,
         "outputs": class_labels,
         "inputs": config["input_config"]["basic_input_config"],
         "jet_fields": config["data_config"]["jet_fields"],
@@ -232,7 +238,7 @@ def _uproot_source(infile, tree):
 
     return sources
 
-def _process_chunk(data_split, config, chunk, outdir):
+def _process_chunk(data_split, config, chunk, outdir, events=None):
     """
     Process chunk of data_split to save/parse it for training datasets
     """
@@ -242,7 +248,12 @@ def _process_chunk(data_split, config, chunk, outdir):
     extra_features = config["data_config"]["extras"]
 
     # Save them to a root file
-    save_fields = ['nn_inputs', 'nn_jet_features', 'class_label', 'target_pt', 'target_pt_phys'] + extra_features
+    save_fields = ['nn_inputs', 'class_label', 'target_pt', 'target_pt_phys'] + extra_features
+    if config['data_config']['jet_fields']:
+        save_fields.append('nn_jet_features')
+
+    if events is not None:
+        save_fields += [*sc8.EVENT_KEYS, "source_id", "jet_reject"]
 
     # Filter the data_split to only include save_fields
     filtered_data = {field: data_split[field] for field in save_fields}
@@ -251,6 +262,8 @@ def _process_chunk(data_split, config, chunk, outdir):
     outfile = os.path.join(outdir, f'data_chunk_{chunk}.root')
     with uproot.recreate(outfile) as f:
         f["data"] = filtered_data
+        if events is not None:
+            f["events"] = events
 
     # Log metadata
     metadata_file = os.path.join(outdir, "metadata.json")
@@ -368,7 +381,7 @@ def to_ML(data, class_labels):
     Take in the data from make_data (loaded by load_data) and make them ready for training.
     """
     X = np.asarray(data['nn_inputs'])
-    jet_features = np.asarray(data['nn_jet_features'])
+    jet_features = np.asarray(data['nn_jet_features']) if 'nn_jet_features' in data.fields else np.empty((len(data), 0))
     labels = np.asarray(data["class_label"], dtype=int)
     y = np.eye(len(class_labels), dtype=np.float32)[labels] # one-hot encoding
     pt_target = np.asarray(data['target_pt'])
@@ -420,6 +433,8 @@ def load_data(outdir, percentage, model, test_ratio=0.1, fields=None, save_seed=
         metadata = json.load(f)
 
     total_chunks = len(metadata)
+    if not total_chunks or not 0 < percentage <= 100:
+        raise ValueError(f"Check chunks in {outdir} and training percentage {percentage}")
     chunks_to_load = int(np.ceil((percentage / 100) * total_chunks))
 
     seed = np.random.randint(2**32 - 1)
@@ -444,7 +459,7 @@ def load_data(outdir, percentage, model, test_ratio=0.1, fields=None, save_seed=
         variables = json.load(f)
         class_labels = variables['outputs']
         input_vars = variables['inputs']
-        jet_vars = variables['jet_fields']
+        jet_vars = variables.get('jet_fields', [])
         extra_vars = variables['extras']
 
     for requested, stored in ((model.input_config["basic_input_config"], input_vars),
@@ -453,19 +468,33 @@ def load_data(outdir, percentage, model, test_ratio=0.1, fields=None, save_seed=
         if missing:
             raise ValueError(f"{outdir} is missing features {sorted(missing)}. Regenerate the dataset.")
 
-    # Pile up masking and basic input configuration filtering based on model config
-    pu_mask = (data['class_label'] == class_labels['pileup'])
+    # Map SC8 truth labels before splitting the dataset.
+    settings = model.config["data_config"]
+    stored_collection = variables.get("jet_collection", "sc8" if "H_bb" in class_labels else "sc4")
+    if stored_collection != settings.get("jet_collection", "sc4"):
+        raise ValueError(f"Wrong jet collection in {outdir}")
+    if settings.get("jet_collection", "sc4") == "sc8":
+        groups = settings["classes"]
+        ids = sc8.group_labels(ak.to_numpy(data["class_label"]), class_labels, groups)
+        data["class_label"] = ids
+        data = data[ids >= 0]
+        if not len(data):
+            raise ValueError(f"No jets match the configured SC8 classes in {outdir}")
+        class_labels = {name: i for i, name in enumerate(groups)}
 
     # remove unwanted basic input variables
     remove_basic_fields = [i for i, x in enumerate(input_vars) if x not in model.input_config['basic_input_config']]
-    data['nn_inputs'] = np.delete(data['nn_inputs'], remove_basic_fields, axis=2)
+    if remove_basic_fields:
+        data['nn_inputs'] = np.delete(data['nn_inputs'], remove_basic_fields, axis=2)
 
     # remove unwanted jet features
     remove_jet_fields = [i for i, x in enumerate(jet_vars) if x not in model.input_config['jet_features']]
-    data['nn_jet_features'] = np.delete(data['nn_jet_features'], remove_jet_fields, axis=1)
+    if remove_jet_fields:
+        data['nn_jet_features'] = np.delete(data['nn_jet_features'], remove_jet_fields, axis=1)
 
     # pileup masking if not training on pileup
-    if not model.training_config['pileup']:
+    if 'pileup' in class_labels and not model.training_config['pileup']:
+        pu_mask = data['class_label'] == class_labels['pileup']
         class_labels.pop('pileup', None)  # Remove pileup from class_labels if not training on it
         data = data[~pu_mask]
 
@@ -490,25 +519,36 @@ def make_data(config, signal=None):
     sample = signal or settings
     infile = sample["input"]
     outdir = sample["output"]
-    tree = sample.get("tree", settings["tree"])
-    step_size = settings["step_size"]
-    num_workers = settings["num_workers"]
     ratio = settings["ratio"]
 
-    fields = [
-        "jet_pt_phys", "jet_eta_phys", "jet_reject", "jet_genmatch_pt", "jet_genmatch_lep_vis_pt",
-        "jet_muflav", "jet_tauflav", "jet_elflav", "jet_taucharge", "jet_genmatch_hflav", "jet_genmatch_pflav",
-        *settings["jet_fields"], *settings["extras"],
-    ]
-    fields.extend("jet_puppicand_" + field for field in config["input_config"]["basic_input_config"])
-
-    # Count entries over the same sources that Uproot will iterate.
-    data_sources = _uproot_source(infile, tree)
-    num_entries = sum(
-        entry[-1] if isinstance(entry, tuple) else entry
-        for entry in uproot.num_entries(data_sources)
-    )
-    if num_entries == 0:
+    collection = settings.get("jet_collection", "sc4")
+    if collection not in ("sc4", "sc8"):
+        raise ValueError("jet_collection must be sc4 or sc8")
+    default_tree = "outnanoSC8/Jets" if collection == "sc8" else "outnano/Jets"
+    tree = sample.get("tree", settings.get("tree", default_tree))
+    event_sample = collection == "sc8" and signal is not None
+    if settings.get("jets_per_chunk", 1) <= 0 or not 0 < ratio <= 1:
+        raise ValueError("Expected jets_per_chunk > 0 and 0 < ratio <= 1")
+    fields = ["jet_pt_phys", "jet_eta_phys", "jet_reject", "jet_genmatch_pt",
+              *settings["jet_fields"], *settings["extras"]]
+    if collection == "sc8":
+        fields.append("sc8_label")
+        class_labels = {name: i for i, name in enumerate(settings["labels"])}
+        if len(class_labels) != len(settings["labels"]):
+            raise ValueError("Duplicate SC8 labels")
+        sc8.group_labels(np.arange(len(class_labels)), class_labels, settings["classes"])
+    else:
+        fields.extend(["jet_genmatch_lep_vis_pt", "jet_muflav", "jet_tauflav", "jet_elflav",
+                       "jet_taucharge", "jet_genmatch_hflav", "jet_genmatch_pflav"])
+    features = config["input_config"]["basic_input_config"]
+    fields.extend("jet_puppicand_" + field for field in features)
+    if isinstance(infile, list) and infile and isinstance(infile[0], dict):
+        sources = [(_uproot_source(item["input"], tree), item.get("keep_labels")) for item in infile]
+    else:
+        sources = [(_uproot_source(infile, tree), sample.get("keep_labels"))]
+    entries = [item for source, _ in sources for item in uproot.num_entries(source)]
+    num_entries = sum(item[-1] for item in entries)
+    if not entries or (num_entries == 0 and not event_sample):
         raise ValueError(f"No entries found in input: {infile}")
     print('Number of entries: ',num_entries)
     # Check if output dir already exists, remove if so
@@ -525,32 +565,56 @@ def make_data(config, signal=None):
     os.makedirs(outdir, exist_ok=True)
     print("Output directory:", outdir)
 
+    sample_info = {}
+    if event_sample:
+        files = list(dict.fromkeys(item[0] for item in entries))
+        sample_info = dict(event_aware=True, source_files=files, keep_labels=sample.get("keep_labels"))
+        events_iter = sc8.event_batches(files, tree, fields, sample)
+        batches = ((data, events, sample.get("keep_labels")) for data, events in events_iter)
+    else:
+        batches = (
+            (data, None, keep) for source, keep in sources
+            for data in uproot.iterate(source, filter_name=fields, how=dict,
+                                       step_size=settings["step_size"], num_workers=settings["num_workers"])
+        )
 
-    num_entries_done = 0
-    chunk = 0
+    chunk_size = None if event_sample else settings.get("jets_per_chunk")
+    pending = []
+    buffered = entries_done = chunk = 0
+    for arrays, events, keep in tqdm(batches):
+        particles = {key: arrays.pop("jet_puppicand_" + key) for key in features}
+        arrays["jet_puppicand"] = ak.zip(particles)
+        data = ak.zip(arrays, depth_limit=1)
+        entries_done += len(data)
+        pt = data["jet_pt_phys"]
+        cut = (pt > 15) & (abs(data["jet_eta_phys"]) < 2.4) & (data["jet_reject"] == 0)
+        if sample.get("pt_min") is not None:
+            cut = cut & (pt >= sample["pt_min"])
+        if sample.get("pt_max") is not None:
+            cut = cut & (pt < sample["pt_max"])
+        if collection == "sc8":
+            selected = sc8.split_labels(data[cut], class_labels, keep)
+        else:
+            selected, class_labels = _split_flavor(data[cut])
 
-    for data in (pbar := tqdm(uproot.iterate(data_sources, filter_name=fields, how="zip", step_size=step_size, num_workers=num_workers))):
-        pbar.set_description(f'Processing chunk {chunk}')
-
-        num_entries_done += len(data)  # count before cuts
-
-        # Define jet kinematic cuts
-        jet_cut = (data['jet_pt_phys'] > 15) & (np.abs(data['jet_eta_phys']) < 2.4) & (data['jet_reject'] == 0)
-        data = data[jet_cut]
-
-        # Add additional response variables
-        # _add_response_vars(data)
-        # Split data into all the training classes
-        data_split, class_labels = _split_flavor(data)
-
-        # If first chunk then save metadata of the dataset
-        if chunk == 0:
-            _save_dataset_metadata(outdir, class_labels, config)
-
-        # Process and save training data for a given feature set
-        _process_chunk(data_split, config, chunk, outdir)
-
-        # Number of chunk for indexing files
-        chunk += 1
-        if num_entries_done / num_entries >= ratio:
+        if chunk_size:
+            while len(selected):
+                take = min(len(selected), chunk_size - buffered)
+                pending.append(ak.to_packed(selected[:take]))
+                selected = selected[take:]
+                buffered += take
+                if buffered == chunk_size:
+                    _process_chunk(ak.concatenate(pending), config, chunk, outdir)
+                    pending.clear()
+                    buffered = 0
+                    chunk += 1
+        elif len(selected) or events is not None:
+            _process_chunk(selected, config, chunk, outdir, events)
+            chunk += 1
+        if not event_sample and entries_done >= num_entries * ratio:
             break
+    if pending:
+        _process_chunk(ak.concatenate(pending), config, chunk, outdir)
+    elif not chunk:
+        raise ValueError(f"No jets passed the selection for {outdir}")
+    _save_dataset_metadata(outdir, class_labels, config, **sample_info)

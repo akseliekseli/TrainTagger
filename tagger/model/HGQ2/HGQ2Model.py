@@ -32,7 +32,7 @@ class HGQ2Model(JetTagModel):
     training_config = { "weight_method": And(
                                         list,
                                         lambda lst: len(lst) == 2,
-                                        lambda lst: all(x in ["none", "ptref", "onlyclass"] for x in lst)
+                                        lambda lst: all(x in ["none", "ptref", "onlyclass", "massref", "ptmassref"] for x in lst)
                                             ),
                         "validation_split" : And(float, lambda s: s > 0.0),
                         "epochs" : And(int, lambda s: s >= 1),

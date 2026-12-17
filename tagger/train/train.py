@@ -2,6 +2,7 @@ import os
 from argparse import ArgumentParser
 
 # Third parties
+import awkward as ak
 import numpy as np
 import yaml
 
@@ -22,115 +23,62 @@ def save_test_data(out_dir, test_dict, y_test, truth_pt_test, reco_pt):
     print(f"Test labels saved to {out_dir}")
 
 
-def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, low_pt=False):
-    """
-    Re-balancing the class weights and then flatten them based on truth pT
-    """
-    if weightingMethod not in ["none", "ptref", "onlyclass"]:
-        raise ValueError(
-            "Oops!  Given weightingMethod not defined in train_weights(). Use either none, ptref, or onlyclass."
-        )
-    if weightingMethod == "onlypt":
-        return flat_pt_weights(reco_pt_train)
-    num_samples = y_train.shape[0]
-
-    sample_weights = np.ones(num_samples)
-
-    # Define pT bins (without the high pT part we don't care about)
-    pt_bins = np.array(
-        [15, 17, 19, 22, 25, 30, 35, 40, 45, 50, 60, 76, 97, 122, 154, np.inf]
-    )  # Use np.inf to cover all higher values
-
-    if weightingMethod == "onlyclass":
-        pt_bins = np.array([0.0, np.inf])  # Use np.inf to cover all higher values
-
-    # Initialize counts per class per pT bin
-    class_pt_counts = {}
-
-    # Calculate counts per class per pT bin
-    for _label, idx in class_labels.items():
-        class_mask = y_train[:, idx] == 1
-        class_pt_counts[idx], _ = np.histogram(reco_pt_train[class_mask], bins=pt_bins)
-
-    # Compute the maximum counts per pT bin over all classes
-    max_counts_per_bin = np.zeros(len(pt_bins) - 1)
-    min_counts_per_bin = np.zeros(len(pt_bins) - 1)
-    for bin_idx in range(len(pt_bins) - 1):
-        counts_in_bin = [class_pt_counts[idx][bin_idx] for idx in class_labels.values()]
-        max_counts_per_bin[bin_idx] = max(counts_in_bin)
-        min_counts_per_bin[bin_idx] = min(counts_in_bin)
-
-    # Weight all to one base class (b = 0)
-    counts_per_bin = class_pt_counts[0]
-
-    if weightingMethod == "ptref":
-        # Try minimum and flat
-        counts_per_bin = [min(min_counts_per_bin) for __ in min_counts_per_bin]
-        # Try maximum and flat
-        # counts_per_bin = [max(max_counts_per_bin) for __ in max_counts_per_bin]
-
-    # Compute weights per class per pT bin
-    weights_per_class_pt_bin = {}
-    for idx in class_labels.values():
-        weights_per_class_pt_bin[idx] = np.zeros(len(pt_bins) - 1)
-        for bin_idx in range(len(pt_bins) - 1):
-            class_count = class_pt_counts[idx][bin_idx]
-            if class_count == 0:
-                weights_per_class_pt_bin[idx][bin_idx] = 0.0
-            else:
-                weights_per_class_pt_bin[idx][bin_idx] = counts_per_bin[bin_idx] / class_count
-
-    # Multiply by some custom class weights
-    # All same weight
-    weights_per_class = {
-        0: 1,  # b
-        1: 1,  # charm
-        2: 1.0,  # light
-        3: 1.0,  # gluon
-        4: 1.0,  # taup
-        5: 1.0,  # taum
-        6: 1.0,  # muon
-        7: 1.0,  # electron
-    }
-    if "pileup" in class_labels:
-        weights_per_class[8] = 1.0  # pileup
-
-    for idx in class_labels.values():
-        weights_per_class_pt_bin[idx] = weights_per_class_pt_bin[idx] * weights_per_class[idx]
-
-    # Assign weights to samples
-    for idx in class_labels.values():
-        class_mask = y_train[:, idx] == 1
-        class_truth_pt = reco_pt_train[class_mask]
-        sample_indices = np.where(class_mask)[0]
-        # Subtract 1 to get 0-based index
-        bin_indices = np.digitize(class_truth_pt, pt_bins) - 1
-        # Handle right edge
-        bin_indices[bin_indices == len(pt_bins) - 1] = len(pt_bins) - 2
-        sample_weights[sample_indices] = weights_per_class_pt_bin[idx][bin_indices]
-
-        # Print weighted jets as closure test in debug mode
-        if debug and weightingMethod != "none":
-            print("DEBUG - Checking jets weighted by sample_weights as a function of pT:")
-            print(np.histogram(class_truth_pt, bins=pt_bins, weights=sample_weights[sample_indices]))
-
-    # Normalize sample weights
-    sample_weights = sample_weights / np.mean(sample_weights)
-
-    # pt ref
-    if weightingMethod == "ptref":
-        sample_weights = sample_weights * reco_pt_train
-        sample_weights = sample_weights / np.mean(sample_weights)
-
+def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, mass=None):
+    """Balance classes or match their distributions in mass and/or pT."""
     if weightingMethod == "none":
         return None
-    return sample_weights
+
+    labels = y_train.argmax(axis=1)
+    valid = np.isfinite(reco_pt_train)
+    if weightingMethod == "onlyclass":
+        bins = np.zeros(len(labels), dtype=int)
+    elif weightingMethod == "ptref":
+        bins = np.digitize(reco_pt_train, [15, 17, 19, 22, 25, 30, 35, 40, 45, 50, 60, 76, 97, 122, 154])
+    elif weightingMethod in ("massref", "ptmassref"):
+        if mass is None:
+            raise ValueError(f"{weightingMethod} requires jet_mass_phys")
+        valid &= np.isfinite(mass) & (mass >= 0)
+        edges = [0, 40, 70, 90, 110, 130, 150, 180, 220]
+        bins = np.digitize(mass, edges)
+        if weightingMethod == "ptmassref":
+            bins += len(edges) * np.digitize(reco_pt_train, [15, 30, 50, 80, 120, 200, 350])
+    else:
+        raise ValueError(f"Unknown weight method: {weightingMethod}")
+
+    counts = np.zeros((len(class_labels), int(bins.max()) + 1), dtype=int)
+    np.add.at(counts, (labels[valid], bins[valid]), 1)
+    # Only use shared bins for mass decorrelation. Class and pT weighting
+    # use inverse occupancy, independent of which class appears first.
+    weights = np.zeros(len(labels))
+    weights[valid] = 1.0 / counts[labels[valid], bins[valid]]
+    if weightingMethod in ("massref", "ptmassref"):
+        weights *= counts.min(axis=0)[bins]
+    elif weightingMethod == "ptref":
+        weights[valid] *= reco_pt_train[valid]
+    if not weights.any():
+        raise ValueError(f"No nonzero {weightingMethod} weights. Check class counts and bin overlap.")
+    weights /= weights.mean()
+    if debug:
+        print("Weighted class totals:", dict(zip(class_labels, y_train.T @ weights)))
+    return weights
+
 
 def train(model):
     config = model.config
+    settings = config["data_config"]
+    test_dirs = settings.get("test_data_dirs", [])
     data_train, data_test, class_labels, input_vars, jet_vars, extra_vars = load_data(
-        config["data_config"]["output"], config["experiment"]["training_percentage"], model, save_seed=True
+        settings["output"], config["experiment"]["training_percentage"], model,
+        test_ratio=0 if test_dirs else 0.1, save_seed=True
     )
+    if test_dirs:
+        parts = []
+        for directory in test_dirs:
+            part, _, labels, inputs, jets, _ = load_data(directory, 100, model, test_ratio=0)
+            if (labels, inputs, jets) != (class_labels, input_vars, jet_vars):
+                raise ValueError(f"Incompatible testing dataset: {directory}")
+            parts.append(part)
+        data_test = ak.concatenate(parts)
     input_vars = [var for var in input_vars if var in model.input_config['basic_input_config']] # keep only the input variables that are in the model's input config
     jet_vars = [var for var in jet_vars if var in model.input_config['jet_features']]
     model.set_labels(
@@ -168,6 +116,7 @@ def train(model):
             class_labels,
             weightingMethod=w,
             debug=model.run_config['debug'],
+            mass=np.asarray(data_train['jet_mass_phys']) if w in ('massref', 'ptmassref') else None,
         )
         jet_weights.append(sample_weight_class)
 

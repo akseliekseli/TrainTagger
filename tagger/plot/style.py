@@ -53,6 +53,12 @@ CMSHEADER_RIGHT = "PU 200 (14 TeV)"
 CMSHEADER_SIZE = BIGGER_SIZE
 
 CLASS_LABEL_STYLE = {
+    "H_bb": r"$H \to b\bar{b}$",
+    "H_cc": r"$H \to c\bar{c}$",
+    "H_qq": r"$H \to q\bar{q}$",
+    "H_gg": r"$H \to gg$",
+    "H_tautau": r"$H \to \tau\tau$",
+    "QCD": "QCD",
     'b': 'b',
     'charm': 'c',
     'light': 'light',

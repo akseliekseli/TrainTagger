@@ -107,6 +107,30 @@ ln -sT /eos/cms/store/cmst3/group/l1tr/sewuchte/l1teg/fp_jettuples_240926_170X_v
 - `experiment.training_percentage` selects the fraction of chunks to train on (50 by default, 100 for all). Choose a fresh `experiment.output` directory for each run. Training saves the full YAML there.
 - `plot_config.shap` enables SHAP plots. Each entry in `plot_config.signal_processes` supplies an input and output directory for a separate sample, with optional `tree` and `label`. Use `[]` for inclusive plots only.
 
+## SC8 FastPUPPI training
+
+Set `data_config.jet_collection` to `sc4` or `sc8`. The SC4 presets use `outnano/Jets`.
+For SC8, start with `configs/HGQ2/DeepSets_SC8_HGQ2.yaml` or `configs/HGQ2/ASRA_SC8_HGQ2.yaml`.
+Both expect `outnanoSC8/Jets` with `sc8_label` and `outnanoSC8/Events` for physics samples.
+Point `data_sc8` at the directory containing the FastPUPPI sample folders, or edit the input globs.
+
+```bash
+config=configs/HGQ2/DeepSets_SC8_HGQ2.yaml
+python tagger/data/make_data.py --config "$config"
+python tagger/train/train.py --config "$config"
+python tagger/train/train.py --config "$config" --plot-basic
+```
+
+Preparation stores raw labels. The ordered `data_config.classes` groups define the model outputs.
+Unlisted labels are excluded. The default `H_tautau` group includes only `H_tauhtauh`.
+HGQ2 supports `massref` and `ptmassref` weighting with `jet_mass_phys`.
+Set `data_config.test_data_dirs` to a list of independent processed samples to replace the random 10% test split.
+
+The examples train on GluGluH, VBFH and QCD. XtoHH and MinBias are reserved for validation.
+Their event records include events without selected jets for rate calculations.
+Set `plot_config.signal_processes: []` to skip event-level plots and sample preparation.
+Use fresh sample output directories when changing inputs or selections.
+
 # 3. Physics Validation
 
 Use the same YAML for `bbbb`, `bbtt`, `diTaus`, `diTaus_topo` and `singleTau`.

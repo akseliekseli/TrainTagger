@@ -155,6 +155,8 @@ def ROC_binary(y_pred, y_test, class_labels, plot_dir, class_pair, results_dict,
     mask = ~(np.isnan(y_true_binary) | np.isnan(y_score_binary))
     y_true_binary = y_true_binary[mask]
     y_score_binary = y_score_binary[mask]
+    if np.unique(y_true_binary).size < 2:
+        return
     # Compute FPR, TPR, and AUC
     fpr, tpr, _ = roc_curve(y_true_binary, y_score_binary)
     idx = np.argmin(np.abs(tpr - 0.5))
@@ -170,7 +172,7 @@ def ROC_binary(y_pred, y_test, class_labels, plot_dir, class_pair, results_dict,
     ax.plot(
                 tpr,
                 fpr,
-                label=f'{style.CLASS_LABEL_STYLE[class_pair[0]]} vs {style.CLASS_LABEL_STYLE[class_pair[1]]} (AUC = {roc_auc:.2f})',
+                label=f'{style.CLASS_LABEL_STYLE.get(class_pair[0], class_pair[0])} vs {style.CLASS_LABEL_STYLE.get(class_pair[1], class_pair[1])} (AUC = {roc_auc:.2f})',
                 color='blue',
                 linewidth=5,
     )
@@ -202,6 +204,8 @@ def ROC(y_pred, y_test, class_labels, plot_dir, results_dict):
         # Get true labels and predicted probabilities for the current class
         # Extract the one-hot column for the current class
         y_true = y_test[:, i]
+        if np.unique(y_true).size < 2:
+            continue
         y_score = y_pred[:, i]  # Predicted probabilities for the current class
 
         # Compute FPR, TPR, and AUC
@@ -218,7 +222,7 @@ def ROC(y_pred, y_test, class_labels, plot_dir, results_dict):
         ax.plot(
             tpr,
             fpr,
-            label=f'{style.CLASS_LABEL_STYLE[class_label]} (AUC = {roc_auc:.2f})',
+            label=f'{style.CLASS_LABEL_STYLE.get(class_label, class_label)} (AUC = {roc_auc:.2f})',
             color=style.SHAP_COLORS[i],
             linewidth=style.LINEWIDTH,
         )
@@ -258,11 +262,12 @@ def confusion(y_pred, y_test, class_labels, plot_dir):
     cm = confusion_matrix(
         np.argmax(y_test, axis=1),
         np.argmax(y_pred, axis=1),
+        labels=np.arange(y_test.shape[1]),
         normalize="true",
     )
     cm = np.round(cm, 3)
     class_labels = {v: k for k, v in class_labels.items()}
-    labels = [style.CLASS_LABEL_STYLE[class_labels[i]] for i in range(y_test.shape[1])]
+    labels = [style.CLASS_LABEL_STYLE.get(class_labels[i], class_labels[i]) for i in range(y_test.shape[1])]
 
     # Create a plot of the confusion matrix
     fig, ax = plt.subplots(1, 1, figsize=style.FIGURE_SIZE)
@@ -310,7 +315,8 @@ def plot_input_vars(particle_features_test, y_test, input_vars, class_labels, pl
 
     save_dir = os.path.join(plot_dir, 'inputs')
     os.makedirs(save_dir, exist_ok=True)
-    is_filled = (particle_features_test[:, :, 16] == 1)
+    filled_index = input_vars.index("isfilled")
+    is_filled = (particle_features_test[:, :, filled_index] == 1)
     for i in range(len(input_vars)):
         inputs = []
         labels = []
@@ -355,7 +361,7 @@ def plot_input_vars(particle_features_test, y_test, input_vars, class_labels, pl
 
     for ibatch,batch in enumerate(particle_features_test):
         for iclass, class_label in enumerate(class_labels):
-            num_candidates = (batch[(y_test[ibatch, iclass] == 1) & (batch[:,16] != 0)]).shape[0]
+            num_candidates = (batch[(y_test[ibatch, iclass] == 1) & (batch[:,filled_index] != 0)]).shape[0]
             if num_candidates > 0:
                 multiplicities[iclass].append(num_candidates)
                 multiplicities[len(class_labels)].append(num_candidates)
@@ -780,7 +786,7 @@ def plot_shaply(model, test_dict, class_labels, plot_dir):
         plt.savefig(f"{plot_dir}/shap_summary_{tag}.pdf", bbox_inches='tight')
         plt.savefig(f"{plot_dir}/shap_summary_{tag}.png", bbox_inches='tight')
 
-def efficiency(y_pred, y_test, reco_pt_test, class_labels, plot_dir):
+def efficiency(y_pred, y_test, reco_pt_test, class_labels, plot_dir, per_class=False):
 
     save_dir = os.path.join(plot_dir, 'efficiencies')
     os.makedirs(save_dir, exist_ok=True)
@@ -820,7 +826,7 @@ def efficiency(y_pred, y_test, reco_pt_test, class_labels, plot_dir):
         plt.cla()
         plt.close()
 
-    eff_selection = {
+    eff_selection = {k: [v] for k, v in class_labels.items()} if per_class else {
         'taus': [class_labels['taup'], class_labels['taum']],
         'b': [class_labels['b']],
     }
@@ -829,6 +835,8 @@ def efficiency(y_pred, y_test, reco_pt_test, class_labels, plot_dir):
         selection = sum(y_test[:, idx] for idx in eff_selection[key]) > 0
         summed_y_true = sum(y_test[:, idx] for idx in eff_selection[key])
         summed_y_score = sum(y_pred[:, idx] for idx in eff_selection[key])
+        if not selection.any() or selection.all():
+            continue
 
         # Compute FPR, TPR, and AUC
         fpr, tpr, thres = roc_curve(summed_y_true, summed_y_score)
@@ -976,6 +984,29 @@ def basic(model):
     # Plot SHAP values
     if config["shap"]:
         plot_shaply(model, test_dict, model.class_labels, plot_dir)
+
+    if model.config["data_config"].get("jet_collection", "sc4") == "sc8":
+        from .nprong import plot_sc8
+        from .nprong.plot_roc_score_definitions import plot_ROC_score_definitions
+
+        ROC(y_pred, y_test, model.class_labels, plot_dir, model.results_dict)
+        confusion(y_pred, y_test, model.class_labels, plot_dir)
+        if {"H_bb", "H_cc", "H_qq", "H_gg", "QCD"} <= model.class_labels.keys():
+            plot_ROC_score_definitions(y_pred, y_test, model.class_labels, plot_dir)
+        if config.get("efficiency"):
+            efficiency(y_pred, y_test, reco_pt_test, model.class_labels, plot_dir, per_class=True)
+        if config.get("input_distributions"):
+            plot_input_vars(test_dict["basic_input"], y_test, model.particle_input_vars, model.class_labels, plot_dir)
+        for channel in model.class_labels:
+            if channel != "QCD" and "QCD" in model.class_labels:
+                ROC_binary(y_pred, y_test, model.class_labels, plot_dir, (channel, "QCD"), model.results_dict)
+        if config.get("tsne"):
+            from .analysis.plot_tsne import plot_tsne
+            plot_tsne(model, test_dict["basic_input"], y_test)
+        if config["signal_processes"]:
+            plot_sc8(model)
+        model.save_results_dict()
+        return
 
     # Plot inclusive response and individual flavor
     response(model.class_labels, y_test, truth_pt_test, reco_pt_test, pt_ratio, plot_dir)

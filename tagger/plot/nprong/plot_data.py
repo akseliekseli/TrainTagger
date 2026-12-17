@@ -1,6 +1,7 @@
 """Read each SC8 chunk once and return compact data shared by physics plots."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from time import perf_counter
 
@@ -22,6 +23,21 @@ def _read(tree, fields):
     if missing:
         raise ValueError(f"Missing branches in {tree.name}: {sorted(missing)}")
     return tree.arrays(filter_name=list(fields), library="ak", how=dict)
+
+
+def _prefetch(paths, fields, event_fields, workers):
+    def read_chunk(path):
+        with uproot.open(path, object_cache=None, array_cache=None) as root:
+            return _read(root["data"], fields), _read(root["events"], event_fields)
+
+    # Bound memory and preserve metadata order even when later reads finish first.
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = [pool.submit(read_chunk, path) for path in paths[:workers]]
+        for index in range(len(paths)):
+            current = pending.pop(0)
+            if index + workers < len(paths):
+                pending.append(pool.submit(read_chunk, paths[index + workers]))
+            yield current
 
 
 def _keys(arrays):
@@ -157,30 +173,34 @@ def _load_sample(model, directory, *, signal, score_classes, columns, batch_size
         if include_gen_mass:
             parts["gen_mass"] = []
     n_events = 0
-    seen_paths = set()
-    for chunk_index, entry in enumerate(metadata, 1):
+    fields = [*KEYS, "nn_inputs", "jet_pt_phys", "class_label"]
+    if include_jet_mass:
+        fields.append("jet_mass_phys")
+    event_fields = list(KEYS)
+    if signal:
+        fields.extend(["jet_eta_phys", "jet_phi_phys"])
+        event_fields.extend(GEN_FIELDS)
+        if include_gen_pt:
+            event_fields.append("GenJetAK8_pt")
+        if include_gen_mass:
+            event_fields.append("GenJetAK8_mass")
+
+    paths = []
+    for entry in metadata:
         path = Path(entry["file"])
         if not path.is_absolute() and not path.is_file():
             path = directory / path
-        if path in seen_paths:
-            raise ValueError(f"Duplicate chunk in metadata: {path}")
-        seen_paths.add(path)
+        paths.append(path)
+    if len(set(paths)) != len(paths):
+        raise ValueError(f"Duplicate chunk in metadata: {directory}")
+
+    chunks = _prefetch(paths, fields, event_fields, workers=4 if signal else 1)
+    for chunk_index, future in enumerate(chunks, 1):
+        entry, path = metadata[chunk_index - 1], paths[chunk_index - 1]
         print(f"Load {directory.name} [{chunk_index}/{len(metadata)}]: {path}", flush=True)
         try:
             started = perf_counter()
-            with uproot.open(path, object_cache=None, array_cache=None) as root:
-                fields = [*KEYS, "nn_inputs", "jet_pt_phys", "class_label"]
-                if include_jet_mass:
-                    fields += ["jet_mass_phys"]
-                if signal:
-                    fields += ["jet_eta_phys", "jet_phi_phys"]
-                jets = _read(root["data"], fields)
-                event_fields = (*KEYS, *GEN_FIELDS) if signal else KEYS
-                if signal and include_gen_pt:
-                    event_fields += ("GenJetAK8_pt",)
-                if signal and include_gen_mass:
-                    event_fields += ("GenJetAK8_mass",)
-                events = _read(root["events"], event_fields)
+            jets, events = future.result()
             pt = ak.to_numpy(jets["jet_pt_phys"])
             if len(pt) != entry["entries"]:
                 raise ValueError("Jet count differs from metadata")
@@ -192,7 +212,7 @@ def _load_sample(model, directory, *, signal, score_classes, columns, batch_size
             unknown = np.unique(labels[~np.isin(labels, ids + [-1])])
             if len(unknown):
                 raise ValueError(f"Stored class IDs absent from variables.json: {unknown.tolist()}")
-            print(f"  Read: {perf_counter()-started:.2f}s; {len(pt)} jets, {len(events['event'])} events", flush=True)
+            print(f"  Read wait: {perf_counter()-started:.2f}s; {len(pt)} jets, {len(events['event'])} events", flush=True)
             started = perf_counter()
             groups, event_index = _groups(jets, events)
             if signal:

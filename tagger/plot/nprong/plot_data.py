@@ -106,11 +106,16 @@ def _predict(model, inputs, columns, batch_size):
     tagger = np.empty(len(inputs), dtype=np.float64)
     for start in range(0, len(inputs), batch_size):
         stop = min(start + batch_size, len(inputs))
-        batch, _ = model.prepare_inputs({"basic_input": ak.to_numpy(inputs[start:stop])})
+        jets = ak.to_numpy(inputs[start:stop])
+        # Keep a fixed inference shape across files to avoid recompiling each partial batch.
+        if len(jets) < batch_size:
+            jets = np.pad(jets, ((0, batch_size - len(jets)), (0, 0), (0, 0)), mode="edge")
+        batch, _ = model.prepare_inputs({"basic_input": jets})
         outputs = model.jet_model.predict_on_batch(batch)
         probabilities = np.asarray(outputs[0] if isinstance(outputs, (tuple, list)) else outputs)
-        if probabilities.shape != (stop-start, len(model.class_labels)):
+        if probabilities.shape != (batch_size, len(model.class_labels)):
             raise ValueError(f"Unexpected prediction shape: {probabilities.shape}")
+        probabilities = probabilities[:stop - start]
         if (not np.isfinite(probabilities).all()
                 or np.any(probabilities < -1e-6) or np.any(probabilities > 1+1e-6)
                 or not np.allclose(probabilities.sum(axis=1), 1, atol=1e-4)):

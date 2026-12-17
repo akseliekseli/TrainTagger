@@ -1,8 +1,8 @@
 # Python
-import gc
 import json
 import os
 import shutil
+from glob import glob
 from pathlib import Path
 
 import awkward as ak
@@ -14,7 +14,6 @@ from tqdm import tqdm
 
 from . import sc8
 
-gc.set_threshold(0)
 
 # >>>>>>>>>>>>>>>>>>>PRIVATE FUNCTIONS<<<<<<<<<<<<<<<<<<<<<<
 
@@ -180,25 +179,6 @@ def _make_nn_inputs(data_split, config):
 
     return
 
-def _save_chunk_metadata(metadata_file, chunk, entries, outfile):
-
-    chunk_info = {"chunk": chunk, "entries": entries, "file": outfile}
-
-    # Load existing metadata or start a new list
-    if os.path.exists(metadata_file):
-        with open(metadata_file, "r") as f:
-            content = f.read()
-            metadata = json.loads(content) if content.strip() else []
-    else:
-        metadata = []
-
-    metadata.append(chunk_info)
-
-    with open(metadata_file, "w") as f:
-        json.dump(metadata, f, indent=4)
-
-    return
-
 def _save_dataset_metadata(outdir, class_labels, config, **sample_info):
 
     dataset_metadata_file = os.path.join(outdir, 'variables.json')
@@ -217,7 +197,7 @@ def _save_dataset_metadata(outdir, class_labels, config, **sample_info):
 
     return
 
-def _uproot_source(infile, tree):
+def _uproot_source(infile, tree, expand=False):
     """
     Creates a dictionary with
     {filepath/*/*.root: "outnano/Jets",} structure for uproot.iterate()
@@ -233,6 +213,12 @@ def _uproot_source(infile, tree):
                 raise FileNotFoundError(f"No ROOT files found in {item}")
             for path in files:
                 sources[str(path)] = tree
+        elif expand and "://" not in item:
+            matches = sorted(glob(item, recursive=True))
+            if not matches:
+                raise FileNotFoundError(f"No ROOT files match {item}")
+            print(f"{len(matches)} files: {item}", flush=True)
+            sources.update(dict.fromkeys(matches, tree))
         else:
             sources[item] = tree
 
@@ -265,15 +251,7 @@ def _process_chunk(data_split, config, chunk, outdir, events=None):
         if events is not None:
             f["events"] = events
 
-    # Log metadata
-    metadata_file = os.path.join(outdir, "metadata.json")
-    _save_chunk_metadata(metadata_file, chunk, len(data_split), outfile)  # Chunk, Entries, Outfile
-
-    del data_split, filtered_data, outfile
-    # Delete the variables to save memory
-    gc.collect()
-
-    return
+    return {"chunk": chunk, "entries": len(data_split), "file": outfile}
 
 
 # >>>>>>FUNCTIONS THAT SHOULD BE USED EXTERNALLY!<<<<<<<
@@ -542,15 +520,26 @@ def make_data(config, signal=None):
                        "jet_taucharge", "jet_genmatch_hflav", "jet_genmatch_pflav"])
     features = config["input_config"]["basic_input_config"]
     fields.extend("jet_puppicand_" + field for field in features)
+    stream_files = collection == "sc8" and (event_sample or ratio == 1)
     if isinstance(infile, list) and infile and isinstance(infile[0], dict):
-        sources = [(_uproot_source(item["input"], tree), item.get("keep_labels")) for item in infile]
+        sources = [(_uproot_source(item["input"], tree, stream_files), item.get("keep_labels")) for item in infile]
     else:
-        sources = [(_uproot_source(infile, tree), sample.get("keep_labels"))]
-    entries = [item for source, _ in sources for item in uproot.num_entries(source)]
-    num_entries = sum(item[-1] for item in entries)
-    if not entries or (num_entries == 0 and not event_sample):
-        raise ValueError(f"No entries found in input: {infile}")
-    print('Number of entries: ',num_entries)
+        sources = [(_uproot_source(infile, tree, stream_files), sample.get("keep_labels"))]
+    # Full local SC8 runs can stream files without opening each tree twice.
+    limit = None
+    if stream_files and all("://" not in path for source, _ in sources for path in source):
+        if event_sample:
+            files = list(dict.fromkeys(path for source, _ in sources for path in source))
+    else:
+        entries = [item for source, _ in sources for item in uproot.num_entries(source)]
+        num_entries = sum(item[-1] for item in entries)
+        if not entries or (num_entries == 0 and not event_sample):
+            raise ValueError(f"No entries found in input: {infile}")
+        if event_sample:
+            files = list(dict.fromkeys(item[0] for item in entries))
+        else:
+            limit = num_entries * ratio
+        print("Number of entries:", num_entries)
     # Check if output dir already exists, remove if so
     if os.path.exists(outdir):
         confirm = input(f"The directory '{outdir}' already exists. Do you want to delete it and continue? [y/n]: ")
@@ -567,7 +556,6 @@ def make_data(config, signal=None):
 
     sample_info = {}
     if event_sample:
-        files = list(dict.fromkeys(item[0] for item in entries))
         sample_info = dict(event_aware=True, source_files=files, keep_labels=sample.get("keep_labels"))
         events_iter = sc8.event_batches(files, tree, fields, sample)
         batches = ((data, events, sample.get("keep_labels")) for data, events in events_iter)
@@ -580,7 +568,9 @@ def make_data(config, signal=None):
 
     chunk_size = None if event_sample else settings.get("jets_per_chunk")
     pending = []
-    buffered = entries_done = chunk = 0
+    metadata = []
+    counts = np.zeros(len(class_labels), dtype=np.int64) if collection == "sc8" else None
+    buffered = entries_done = 0
     for arrays, events, keep in tqdm(batches):
         particles = {key: arrays.pop("jet_puppicand_" + key) for key in features}
         arrays["jet_puppicand"] = ak.zip(particles)
@@ -594,6 +584,7 @@ def make_data(config, signal=None):
             cut = cut & (pt < sample["pt_max"])
         if collection == "sc8":
             selected = sc8.split_labels(data[cut], class_labels, keep)
+            counts += np.bincount(ak.to_numpy(selected["class_label"]), minlength=len(counts))
         else:
             selected, class_labels = _split_flavor(data[cut])
 
@@ -604,17 +595,19 @@ def make_data(config, signal=None):
                 selected = selected[take:]
                 buffered += take
                 if buffered == chunk_size:
-                    _process_chunk(ak.concatenate(pending), config, chunk, outdir)
+                    metadata.append(_process_chunk(ak.concatenate(pending), config, len(metadata), outdir))
                     pending.clear()
                     buffered = 0
-                    chunk += 1
         elif len(selected) or events is not None:
-            _process_chunk(selected, config, chunk, outdir, events)
-            chunk += 1
-        if not event_sample and entries_done >= num_entries * ratio:
+            metadata.append(_process_chunk(selected, config, len(metadata), outdir, events))
+        if limit is not None and entries_done >= limit:
             break
     if pending:
-        _process_chunk(ak.concatenate(pending), config, chunk, outdir)
-    elif not chunk:
+        metadata.append(_process_chunk(ak.concatenate(pending), config, len(metadata), outdir))
+    elif not metadata:
         raise ValueError(f"No jets passed the selection for {outdir}")
+    with open(os.path.join(outdir, "metadata.json"), "w") as stream:
+        json.dump(metadata, stream, indent=4)
+    if counts is not None:
+        print("Selected jets by label:", dict(zip(class_labels, counts.tolist())))
     _save_dataset_metadata(outdir, class_labels, config, **sample_info)

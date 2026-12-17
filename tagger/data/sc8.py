@@ -46,6 +46,12 @@ def _keys(tree):
 def event_batches(files, tree, fields, sample):
     """Keep complete events, including those without a selected jet, for rate measurements."""
     size = sample.get("events_per_chunk", 10000)
+    event_fields = None
+    if sample.get("name") == "MinBias":
+        event_fields = EVENT_KEYS
+    elif sample.get("name") == "XtoHH":
+        event_fields = EVENT_KEYS + ["GenPart_eta", "GenPart_phi", "GenPart_mass", "GenPart_pdgId",
+                                     "GenJetAK8_eta", "GenJetAK8_phi", "GenJetAK8_pt", "GenJetAK8_mass"]
     for source_id, filename in enumerate(files):
         with uproot.open(filename) as root:
             jets = root[tree]
@@ -64,7 +70,7 @@ def event_batches(files, tree, fields, sample):
             for start in range(0, len(order), size):
                 stop = min(start + size, len(order))
                 first, last = np.searchsorted(rows, [start, stop])
-                records = events.arrays(entry_start=start, entry_stop=stop, how=dict)
+                records = events.arrays(filter_name=event_fields, entry_start=start, entry_stop=stop, how=dict)
                 data = jets.arrays(filter_name=fields + EVENT_KEYS, entry_start=int(first),
                                    entry_stop=int(last), how=dict)
                 records["source_id"] = np.full(stop - start, source_id, dtype=np.int64)

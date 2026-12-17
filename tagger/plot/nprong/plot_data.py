@@ -106,14 +106,15 @@ def _predict(model, inputs, columns, batch_size):
     tagger = np.empty(len(inputs), dtype=np.float64)
     for start in range(0, len(inputs), batch_size):
         stop = min(start + batch_size, len(inputs))
-        outputs = model.predict({"basic_input": ak.to_numpy(inputs[start:stop])})
+        batch, _ = model.prepare_inputs({"basic_input": ak.to_numpy(inputs[start:stop])})
+        outputs = model.jet_model.predict_on_batch(batch)
         probabilities = np.asarray(outputs[0] if isinstance(outputs, (tuple, list)) else outputs)
         if probabilities.shape != (stop-start, len(model.class_labels)):
             raise ValueError(f"Unexpected prediction shape: {probabilities.shape}")
         if (not np.isfinite(probabilities).all()
                 or np.any(probabilities < -1e-6) or np.any(probabilities > 1+1e-6)
                 or not np.allclose(probabilities.sum(axis=1), 1, atol=1e-4)):
-            raise ValueError("model.predict() must return finite softmax probabilities")
+            raise ValueError("Expected finite softmax probabilities")
         selected = probabilities[:, columns]
         scores[start:stop] = np.clip(selected, 0, 1)
         # Preserve the original sum in the model's output dtype, before casting.

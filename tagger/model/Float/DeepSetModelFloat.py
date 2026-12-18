@@ -44,6 +44,7 @@ class DeepSetModelFloat(JetTagModel):
                                         lambda lst: len(lst) == 2,
                                         lambda lst: all(x in ["none", "ptref", "onlyclass"] for x in lst)
                                     ),
+                                    Optional("pt_bins"): [int, float],
                                     "validation_split" : And(float, lambda s: s > 0.0),
                                     "epochs" : And(int, lambda s: s >= 1),
                                     "batch_size" : And(int, lambda s: s >= 1),

@@ -11,6 +11,9 @@ from .plot_turn_on_curve_mass import (
 )
 
 
+PT_BINS = np.arange(0, 501, 20)
+
+
 def _background_event_values(background):
     leading_jet_idx = _leading_indices(background)
     leading_pt = np.full(background["n_events"], -1.0)
@@ -56,11 +59,7 @@ def plot_turn_on_curve_pT(plot_data, *, study_masses=(30, 50), window=2.0,
                           revolution_frequency_hz=11246, pt_bins=None, output_path=None):
     """Fixed-pT / fixed-score working points, calibrated with leading MinBias jets."""
     study_masses = tuple(study_masses)
-    pt_bins = np.asarray(pt_bins if pt_bins is not None else np.concatenate([
-        np.arange(0, 41, 40),
-        np.arange(60, 301, 20),
-        np.arange(400, 501, 100)
-    ]), dtype=float)
+    pt_bins = np.asarray(PT_BINS if pt_bins is None else pt_bins, dtype=float)
     total_mb_rate = n_bunches * revolution_frequency_hz
     fixed_pt_cuts, fixed_score_cuts = tuple(fixed_pt_cuts), tuple(fixed_score_cuts)
     plt.style.use(hep.style.CMS)

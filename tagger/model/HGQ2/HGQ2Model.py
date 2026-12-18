@@ -34,6 +34,7 @@ class HGQ2Model(JetTagModel):
                                         lambda lst: len(lst) == 2,
                                         lambda lst: all(x in ["none", "ptref", "onlyclass", "massref", "ptmassref"] for x in lst)
                                             ),
+                        Optional("pt_bins"): [int, float],
                         "validation_split" : And(float, lambda s: s > 0.0),
                         "epochs" : And(int, lambda s: s >= 1),
                         "batch_size" : And(int, lambda s: s >= 1),

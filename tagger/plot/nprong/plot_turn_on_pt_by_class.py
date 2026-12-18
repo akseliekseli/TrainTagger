@@ -7,7 +7,7 @@ import numpy as np
 
 from tagger.plot import style
 from .plot_turn_on_curve_mass import _leading_indices, _score_pass
-from .plot_turn_on_curve_pT import _efficiency_errors
+from .plot_turn_on_curve_pT import PT_BINS, _efficiency_errors
 
 
 def selected_signal_indices(signal, study_mass, window, signal_classes):
@@ -21,8 +21,7 @@ def plot_turn_on_pt_by_class(
     plot_data, *, working_points, signal_classes, study_mass=30,
     window=2.0, pt_bins=None, output_directory=None,
 ):
-    pt_bins = np.asarray(pt_bins if pt_bins is not None else
-                         np.concatenate(([0, 40], np.arange(60, 501, 20))), dtype=float)
+    pt_bins = np.asarray(PT_BINS if pt_bins is None else pt_bins, dtype=float)
     output = Path(output_directory or Path(plot_data['output_directory']) /
                   'plots/signal_diagnostics')
     output.mkdir(parents=True, exist_ok=True)

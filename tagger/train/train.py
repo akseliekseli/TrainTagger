@@ -23,7 +23,7 @@ def save_test_data(out_dir, test_dict, y_test, truth_pt_test, reco_pt):
     print(f"Test labels saved to {out_dir}")
 
 
-def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, mass=None):
+def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, mass=None, pt_bins=None):
     """Balance classes or match their distributions in mass and/or pT."""
     if weightingMethod == "none":
         return None
@@ -33,7 +33,11 @@ def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, 
     if weightingMethod == "onlyclass":
         bins = np.zeros(len(labels), dtype=int)
     elif weightingMethod == "ptref":
-        bins = np.digitize(reco_pt_train, [15, 17, 19, 22, 25, 30, 35, 40, 45, 50, 60, 76, 97, 122, 154])
+        if pt_bins is None:
+            pt_bins = [15, 17, 19, 22, 25, 30, 35, 40, 45, 50, 60, 76, 97, 122, 154]
+        if not len(pt_bins) or not np.isfinite(pt_bins).all() or np.any(np.diff(pt_bins) <= 0):
+            raise ValueError("training_config.pt_bins must contain finite, strictly increasing edges")
+        bins = np.digitize(reco_pt_train, pt_bins)
     elif weightingMethod in ("massref", "ptmassref"):
         if mass is None:
             raise ValueError(f"{weightingMethod} requires jet_mass_phys")
@@ -116,6 +120,7 @@ def train(model):
             class_labels,
             weightingMethod=w,
             debug=model.run_config['debug'],
+            pt_bins=model.training_config.get('pt_bins'),
             mass=np.asarray(data_train['jet_mass_phys']) if w in ('massref', 'ptmassref') else None,
         )
         jet_weights.append(sample_weight_class)

@@ -10,7 +10,7 @@ import numpy as np
 from tagger.plot import style
 from .plot_turn_on_curve_mass import _working_point, _score_working_point, _score_pass
 from .plot_turn_on_curve_pT import (
-    _background_event_values, extract_mass_metrics, _efficiency_errors, _working_point_label,
+    PT_BINS, _background_event_values, extract_mass_metrics, _efficiency_errors, _working_point_label,
 )
 
 
@@ -21,11 +21,7 @@ def plot_turn_on_curve_pT_3mass(plot_data, *, target_mh_masses=(30, 50, 90),
                                  pt_bins=None, output_path=None):
     """Three masses at one working point, with leading-jet rate calibration."""
     target_mh_masses = tuple(target_mh_masses)
-    pt_bins = np.asarray(pt_bins if pt_bins is not None else np.concatenate([
-        np.arange(0, 41, 40),
-        np.arange(60, 301, 20),
-        np.arange(400, 501, 100)
-    ]), dtype=float)
+    pt_bins = np.asarray(PT_BINS if pt_bins is None else pt_bins, dtype=float)
     total_mb_rate = n_bunches * revolution_frequency_hz
     bkg_pt, bkg_score = _background_event_values(plot_data["background"])
     if fixed_pt_cut is None:

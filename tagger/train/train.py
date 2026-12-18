@@ -23,10 +23,15 @@ def save_test_data(out_dir, test_dict, y_test, truth_pt_test, reco_pt):
     print(f"Test labels saved to {out_dir}")
 
 
-def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, mass=None, pt_bins=None):
+def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, mass=None, pt_bins=None, mass_bins=None):
     """Balance classes or match their distributions in mass and/or pT."""
     if weightingMethod == "none":
         return None
+
+    def bin_indices(values, edges, name):
+        if not len(edges) or not np.isfinite(edges).all() or np.any(np.diff(edges) <= 0):
+            raise ValueError(f"training_config.{name} must contain finite, strictly increasing edges")
+        return np.digitize(values, edges)
 
     labels = y_train.argmax(axis=1)
     valid = np.isfinite(reco_pt_train)
@@ -35,17 +40,18 @@ def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, 
     elif weightingMethod == "ptref":
         if pt_bins is None:
             pt_bins = [15, 17, 19, 22, 25, 30, 35, 40, 45, 50, 60, 76, 97, 122, 154]
-        if not len(pt_bins) or not np.isfinite(pt_bins).all() or np.any(np.diff(pt_bins) <= 0):
-            raise ValueError("training_config.pt_bins must contain finite, strictly increasing edges")
-        bins = np.digitize(reco_pt_train, pt_bins)
+        bins = bin_indices(reco_pt_train, pt_bins, "pt_bins")
     elif weightingMethod in ("massref", "ptmassref"):
         if mass is None:
             raise ValueError(f"{weightingMethod} requires jet_mass_phys")
         valid &= np.isfinite(mass) & (mass >= 0)
-        edges = [0, 40, 70, 90, 110, 130, 150, 180, 220]
-        bins = np.digitize(mass, edges)
+        if mass_bins is None:
+            mass_bins = [0, 40, 70, 90, 110, 130, 150, 180, 220]
+        bins = bin_indices(mass, mass_bins, "mass_bins")
         if weightingMethod == "ptmassref":
-            bins += len(edges) * np.digitize(reco_pt_train, [15, 30, 50, 80, 120, 200, 350])
+            if pt_bins is None:
+                pt_bins = [15, 30, 50, 80, 120, 200, 350]
+            bins += (len(mass_bins) + 1) * bin_indices(reco_pt_train, pt_bins, "pt_bins")
     else:
         raise ValueError(f"Unknown weight method: {weightingMethod}")
 
@@ -63,6 +69,9 @@ def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, 
         raise ValueError(f"No nonzero {weightingMethod} weights. Check class counts and bin overlap.")
     weights /= weights.mean()
     if debug:
+        if weightingMethod == "ptmassref":
+            print(f"ptmassref: {np.count_nonzero(weights):,}/{len(weights):,} jets with nonzero weight, "
+                  f"effective sample size {weights.sum()**2 / (weights @ weights):,.0f}")
         print("Weighted class totals:", dict(zip(class_labels, y_train.T @ weights)))
     return weights
 
@@ -121,6 +130,7 @@ def train(model):
             weightingMethod=w,
             debug=model.run_config['debug'],
             pt_bins=model.training_config.get('pt_bins'),
+            mass_bins=model.training_config.get('mass_bins'),
             mass=np.asarray(data_train['jet_mass_phys']) if w in ('massref', 'ptmassref') else None,
         )
         jet_weights.append(sample_weight_class)

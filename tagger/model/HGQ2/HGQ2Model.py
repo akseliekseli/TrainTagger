@@ -34,6 +34,7 @@ class HGQ2Model(JetTagModel):
                                         lambda lst: len(lst) == 2,
                                         lambda lst: all(x in ["none", "ptref", "onlyclass", "massref", "ptmassref"] for x in lst)
                                             ),
+                        Optional("weight_alpha"): And([int, float], lambda a: len(a) == 2 and all(0 <= x <= 1 for x in a)),
                         Optional("pt_bins"): [int, float],
                         Optional("mass_bins"): [int, float],
                         "validation_split" : And(float, lambda s: s > 0.0),

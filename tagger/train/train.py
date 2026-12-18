@@ -23,7 +23,8 @@ def save_test_data(out_dir, test_dict, y_test, truth_pt_test, reco_pt):
     print(f"Test labels saved to {out_dir}")
 
 
-def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, mass=None, pt_bins=None, mass_bins=None):
+def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, mass=None, pt_bins=None, mass_bins=None,
+                  alpha=1.0):
     """Balance classes or match their distributions in mass and/or pT."""
     if weightingMethod == "none":
         return None
@@ -67,10 +68,15 @@ def train_weights(y_train, reco_pt_train, class_labels, weightingMethod, debug, 
         weights[valid] *= reco_pt_train[valid]
     if not weights.any():
         raise ValueError(f"No nonzero {weightingMethod} weights. Check class counts and bin overlap.")
+    if alpha != 1.0:
+        # Keep excluded jets at zero and restore equal class totals after softening.
+        np.power(weights, alpha, out=weights, where=weights > 0)
+        totals = np.bincount(labels, weights=weights, minlength=len(class_labels))
+        np.divide(weights, totals[labels], out=weights, where=weights > 0)
     weights /= weights.mean()
     if debug:
         if weightingMethod == "ptmassref":
-            print(f"ptmassref: {np.count_nonzero(weights):,}/{len(weights):,} jets with nonzero weight, "
+            print(f"ptmassref (alpha={alpha:g}): {np.count_nonzero(weights):,}/{len(weights):,} jets with nonzero weight, "
                   f"effective sample size {weights.sum()**2 / (weights @ weights):,.0f}")
         print("Weighted class totals:", dict(zip(class_labels, y_train.T @ weights)))
     return weights
@@ -122,12 +128,14 @@ def train(model):
 
     # Calculate the sample weights for training
     jet_weights = []
-    for w in model.training_config['weight_method']:
+    alphas = model.training_config.get('weight_alpha', [1.0, 1.0])
+    for w, alpha in zip(model.training_config['weight_method'], alphas, strict=True):
         sample_weight_class = train_weights(
             y_train,
             reco_pt_train,
             class_labels,
             weightingMethod=w,
+            alpha=alpha,
             debug=model.run_config['debug'],
             pt_bins=model.training_config.get('pt_bins'),
             mass_bins=model.training_config.get('mass_bins'),

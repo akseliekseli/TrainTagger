@@ -1,0 +1,101 @@
+experiment:
+  output: output/DeepSets_SC8_XtoHH_ptref
+  training_percentage: 100
+
+data_config:
+  jet_collection: sc8
+  input:
+    - /eos/user/a/asuutari/FastPUPPI/17_0_X/fp_jettuples_151X_SC4_SC8_v3/GluGluH*/FP/fp_jettuples_151X_SC4_SC8_v3/*.root
+    - /eos/user/a/asuutari/FastPUPPI/17_0_X/fp_jettuples_151X_SC4_SC8_v3/VBFH*/FP/fp_jettuples_151X_SC4_SC8_v3/*.root
+    - /eos/user/a/asuutari/FastPUPPI/17_0_X/fp_jettuples_151X_SC4_SC8_v3/XtoHH_MX_500To1000_PU200/FP/fp_jettuples_151X_SC4_SC8_v3/*.root
+    - /eos/user/a/asuutari/FastPUPPI/17_0_X/fp_jettuples_151X_SC4_SC8_v3/XtoHH_MX_1000To4000_PU200/FP/fp_jettuples_151X_SC4_SC8_v3/*.root
+    - /eos/user/a/asuutari/FastPUPPI/17_0_X/fp_jettuples_151X_SC4_SC8_v3/QCD_*/FP/fp_jettuples_151X_SC4_SC8_v3/*.root
+  output: training_data_sc8_xtohh
+  test_data_dirs:
+    - &signal_dir signal_process_data_sc8/XtoHH_140To780
+    - &background_dir signal_process_data_sc8/MinBias
+  step_size: 500MB
+  jets_per_chunk: 100000
+  num_workers: 16
+  ratio: 1.0
+  n_particles: 16
+  jet_fields: []
+  extras: [jet_pt_phys, jet_genmatch_pt, jet_eta_phys, jet_phi_phys, jet_mass_phys]
+  labels: [H_bb, H_cc, H_qq, H_gg, H_tauhtaue, H_tauhtauh, H_tauhtaum, QCD_bb, QCD_cc, QCD_b, QCD_c, QCD_others]
+  classes:
+    H_bb: [H_bb]
+    H_cc: [H_cc]
+    H_qq: [H_qq]
+    H_gg: [H_gg]
+    H_tautau: [H_tauhtauh]
+    QCD: &background [QCD_bb, QCD_b, QCD_cc, QCD_c, QCD_others]
+
+plot_config:
+  shap: false
+  tsne: false
+  efficiency: true
+  input_distributions: false
+  score_classes: [H_bb, H_cc, H_qq, H_gg, H_tautau]
+  target_rate_hz: 50000
+  mass_targets: [30, 50, 90]
+  mass_window: 2.0
+  signal_processes:
+    - name: XtoHH
+      input: /eos/user/a/asuutari/FastPUPPI/17_0_X/fp_jettuples_151X_SC4_SC8_v3/XtoHH_MX_140To780_PU200/FP/fp_jettuples_151X_SC4_SC8_v3/*.root
+      output: *signal_dir
+      keep_labels: [H_bb, H_cc, H_qq, H_gg, H_tauhtaue, H_tauhtauh, H_tauhtaum]
+      events_per_chunk: 10000
+    - name: MinBias
+      input: /eos/user/a/asuutari/FastPUPPI/17_0_X/fp_jettuples_151X_SC4_SC8_v3/MinBias_PU200/FP/fp_jettuples_151X_SC4_SC8_v3/*.root
+      output: *background_dir
+      keep_labels: *background
+      events_per_chunk: 10000
+
+model: DeepSetModelHGQ2
+run_config :
+  verbose : 2
+  debug : True
+  num_threads : 24
+
+model_config :
+  name: baseline_sc8_HGQ2
+  conv1d_layers: [10, 10]
+  conv1d_parallelisation_factor: [16, 16]
+  classification_layers: [32, 16]
+  classification_parallelisation_factor: [32, 16]
+  regression_layers: [10]
+  regression_parallelisation_factor: [10]
+  beta: 1.1e-10
+
+quantization_config:
+
+input_config:
+  basic_input_config: ["pt", "pt_rel", "pt_log", "deta", "dphi", "mass", "isPhoton", "isElectronPlus",
+    "isElectronMinus", "isMuonPlus", "isMuonMinus", "isNeutralHadron", "isChargedHadronPlus",
+    "isChargedHadronMinus", "z0", "dxy", "isfilled", "puppiweight", "emid", "quality", "eta", "phi"] # features to use in the basic_input
+  basic_features: ['basic_input']
+  jet_features: [] # will later be concatenated into one jet features input
+
+
+training_config :
+  weight_method: ["ptref", "ptref"]
+  epochs: 20
+  batch_size: 2048
+  learning_rate: 0.003
+  validation_split: 0.1
+
+  loss_weights: [1, 1]
+
+  target_ebops: 300000
+
+  pileup: False
+
+firmware_config:
+  input_precision: {'basic_input': 'ap_fixed<24,12,AP_RND,AP_SAT>'}
+  class_precision: 'ap_ufixed<24,12,AP_RND,AP_SAT>'
+  reg_precision: 'ap_fixed<16,6,AP_RND,AP_SAT>'
+
+  clock_period : 2.5
+  fpga_part : 'xcvu13p-flga2577-2-e'
+
+  project_name: 'L1TSC8_DeepSets_SC8'
